@@ -192,3 +192,28 @@ func TestClientHandshake(t *testing.T) {
 		}
 	})
 }
+
+// Anything but the handshake before "ready" is refused, not parsed.
+func TestHandshakeRefusesOtherMessages(t *testing.T) {
+	serverKey, _ := GenerateKey()
+	for name, msg := range map[string]string{
+		"json-rpc instead of challenge": `{"jsonrpc":"2.0","id":1,"method":"exec"}`,
+		"ready without challenge":       `{"type":"ready","device":"d","name":"n"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, server := newPipe()
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_, _ = server.ReadText(ctx)
+				_ = server.WriteText(ctx, []byte(msg))
+			}()
+			k, _ := GenerateKey()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if _, _, err := ClientHandshake(ctx, client, k, Hello{Role: "machine"}, testAudience, serverKey.Fingerprint()); err == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+}

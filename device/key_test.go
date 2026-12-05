@@ -74,3 +74,16 @@ func TestAudience(t *testing.T) {
 		}
 	}
 }
+
+func TestAudienceIPv6(t *testing.T) {
+	cases := map[string]string{
+		"https://[::1]:8443/x": "https://[::1]:8443",
+		"wss://[FE80::1]":      "https://[fe80::1]",
+		"http://[::1]:80":      "http://[::1]",
+	}
+	for in, want := range cases {
+		if got := Audience(in); got != want {
+			t.Errorf("Audience(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

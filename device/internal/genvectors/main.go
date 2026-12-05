@@ -42,7 +42,7 @@ func main() {
 	v := map[string]any{
 		"about":                    "Handshake vectors of the mercurius-device protocol. The keys are throwaway test keys.",
 		"audience":                 audience,
-		"audiences":                map[string]string{"wss://Host.Example:443/x": "https://host.example", "ws://a:8080": "http://a:8080", "https://a": "https://a", "http://a:80/": "http://a", "https://a:8443": "https://a:8443"},
+		"audiences":                map[string]string{"wss://Host.Example:443/x": "https://host.example", "ws://a:8080": "http://a:8080", "https://a": "https://a", "http://a:80/": "http://a", "https://a:8443": "https://a:8443", "https://[::1]:8443/x": "https://[::1]:8443", "wss://[FE80::1]": "https://[fe80::1]"},
 		"client_public":            client.PublicPEM(),
 		"client_fingerprint":       client.Fingerprint(),
 		"server_private_test_only": serverPEM,

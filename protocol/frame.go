@@ -50,12 +50,21 @@ func CreditFrame(stream, delta uint32) Frame {
 	return Frame{Type: TypeCredit, Stream: stream, Payload: p}
 }
 
-// ResetFrame drops a stream with a reason.
+// ResetFrame drops a stream with a reason. The reason is made printable ASCII of at most 64 bytes, the way the other
+// side checks it: a bad reason would close the whole connection, not just the stream.
 func ResetFrame(stream uint32, reason string) Frame {
-	if len(reason) > MaxResetReason {
-		reason = reason[:MaxResetReason]
+	b := make([]byte, 0, MaxResetReason)
+	for i := 0; i < len(reason) && len(b) < MaxResetReason; i++ {
+		if c := reason[i]; c >= 0x21 && c <= 0x7e {
+			b = append(b, c)
+		} else {
+			b = append(b, '_')
+		}
 	}
-	return Frame{Type: TypeData, Flags: FlagRst, Stream: stream, Payload: []byte(reason)}
+	if len(b) == 0 {
+		b = []byte("reset")
+	}
+	return Frame{Type: TypeData, Flags: FlagRst, Stream: stream, Payload: b}
 }
 
 // Credit is the delta of a credit frame.

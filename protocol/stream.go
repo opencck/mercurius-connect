@@ -127,7 +127,14 @@ func (st *Stream) Write(ctx context.Context, b []byte) (int, error) {
 		n := min(len(b), st.s.pol.Frame, st.sendWindow)
 		st.sendWindow -= n
 		st.mu.Unlock()
-		if err := st.s.sendData(ctx, EncodeFrame(Frame{Type: TypeData, Stream: st.id, Payload: b[:n]})); err != nil {
+		if queued, err := st.s.sendData(ctx, EncodeFrame(Frame{Type: TypeData, Stream: st.id, Payload: b[:n]})); err != nil {
+			if !queued {
+				// the frame never left: its bytes go back to the window, or every cancelled write would shrink it
+				st.mu.Lock()
+				st.sendWindow += n
+				st.mu.Unlock()
+				signal(st.creditSig)
+			}
 			return written, err
 		}
 		written += n
@@ -137,7 +144,8 @@ func (st *Stream) Write(ctx context.Context, b []byte) (int, error) {
 }
 
 // Read returns the next chunk; io.EOF after the other side's FIN, *ResetError after its reset — in both cases
-// only once everything that arrived before has been read.
+// only once everything that arrived before has been read; ErrClosed after this side's own reset. One reader and one
+// writer per stream.
 func (st *Stream) Read(ctx context.Context) ([]byte, error) {
 	for {
 		st.mu.Lock()
@@ -146,7 +154,7 @@ func (st *Stream) Read(ctx context.Context) ([]byte, error) {
 			st.recv = st.recv[1:]
 			st.consumed += len(chunk)
 			credit := 0
-			if st.consumed >= st.s.pol.Window/2 && st.remoteReset == nil && !st.remoteFin {
+			if st.consumed >= st.s.pol.Window/2 && st.remoteReset == nil && !st.remoteFin && !st.localReset {
 				credit = st.consumed
 				st.consumed = 0
 				st.recvAvail += credit
@@ -161,6 +169,10 @@ func (st *Stream) Read(ctx context.Context) ([]byte, error) {
 			err := st.remoteReset
 			st.mu.Unlock()
 			return nil, err
+		}
+		if st.localReset {
+			st.mu.Unlock()
+			return nil, ErrClosed
 		}
 		if st.remoteFin {
 			st.mu.Unlock()
@@ -192,7 +204,7 @@ func (st *Stream) CloseWrite(ctx context.Context) error {
 	st.localFin = true
 	done := st.remoteFin || st.remoteReset != nil
 	st.mu.Unlock()
-	err := st.s.sendData(ctx, EncodeFrame(Frame{Type: TypeData, Flags: FlagFin, Stream: st.id}))
+	_, err := st.s.sendData(ctx, EncodeFrame(Frame{Type: TypeData, Flags: FlagFin, Stream: st.id}))
 	if done {
 		st.s.forget(st.id)
 	}
@@ -210,5 +222,6 @@ func (st *Stream) Reset(ctx context.Context, reason string) error {
 	st.mu.Unlock()
 	st.s.forget(st.id)
 	signal(st.creditSig)
+	signal(st.readSig)
 	return st.s.sendCtrl(ctx, true, EncodeFrame(ResetFrame(st.id, reason)))
 }

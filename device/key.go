@@ -159,6 +159,9 @@ func Audience(raw string) string {
 		scheme = "http"
 	}
 	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]" // an IPv6 literal keeps its brackets, as PHP's parse_url gives it
+	}
 	port := u.Port()
 	if port == "" || (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
 		return scheme + "://" + host

@@ -168,9 +168,9 @@ func (s *Session) Close() { s.fail(ErrClosed, CloseNormal, "") }
 func (s *Session) fail(err error, code int, reason string) {
 	s.closeOnce.Do(func() {
 		s.err = err
-		_ = s.conn.Close(code, reason)
 		s.cancel()
 		close(s.closed)
+		_ = s.conn.Close(code, reason)
 	})
 }
 
@@ -222,21 +222,24 @@ func (s *Session) sendCtrl(ctx context.Context, binary bool, b []byte) error {
 }
 
 // sendData hands one data frame to the writer and waits until it is written: a stream has at most one frame
-// queued, so streams take turns.
-func (s *Session) sendData(ctx context.Context, b []byte) error {
+// queued, so streams take turns. queued says whether the frame reached the writer: one that did not used no window.
+func (s *Session) sendData(ctx context.Context, b []byte) (queued bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	m := outMsg{binary: true, data: b, done: make(chan error, 1)}
 	select {
 	case s.data <- m:
 	case <-s.closed:
-		return ErrClosed
+		return false, ErrClosed
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	select {
 	case err := <-m.done:
-		return err
+		return true, err
 	case <-s.closed:
-		return ErrClosed
+		return true, ErrClosed
 	}
 }
 
@@ -302,6 +305,9 @@ func (s *Session) onText(b []byte) error {
 	var m rpcMessage
 	if err := json.Unmarshal(b, &m); err != nil || m.JSONRPC != "2.0" {
 		return violation("jsonrpc")
+	}
+	if m.ID != nil && len(*m.ID) > MaxRequestID+2 {
+		return violation("jsonrpc_id")
 	}
 	if m.Method != "" {
 		s.mu.Lock()

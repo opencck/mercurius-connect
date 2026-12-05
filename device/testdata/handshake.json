@@ -3,20 +3,22 @@
   "audience": "https://agent.example",
   "audiences": {
     "http://a:80/": "http://a",
+    "https://[::1]:8443/x": "https://[::1]:8443",
     "https://a": "https://a",
     "https://a:8443": "https://a:8443",
     "ws://a:8080": "http://a:8080",
-    "wss://Host.Example:443/x": "https://host.example"
+    "wss://Host.Example:443/x": "https://host.example",
+    "wss://[FE80::1]": "https://[fe80::1]"
   },
-  "client_data": "mercurius-device-client\nhttps://agent.example\nc2VydmVyLW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=\nY2xpZW50LW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=\nSHA256:6f9e1f4cd51172e3cf85346c83e1d0b06bf41aa0b2c02873520fcb3ae37e0cfe",
-  "client_fingerprint": "SHA256:f9af52ed546cfbfe191daa9e15ed1480b5cc5e47728d5e08e3da801414b354b3",
+  "client_data": "mercurius-device-client\nhttps://agent.example\nc2VydmVyLW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=\nY2xpZW50LW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=\nSHA256:5db9fa2e4b59e04ad4a1d781ff9cfc80dd62e4311e7f31b8cd5c8edcde5967b5",
+  "client_fingerprint": "SHA256:3b32c4f2f5aafd54fbeeb6c45ce26378a258b137ab010069ef9fd177c1f879b6",
   "client_nonce": "Y2xpZW50LW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=",
-  "client_public": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVlWxUM4OuLVkJULzKdR61D0/+Ky0\nxV3c1xdKUp5wFV5bcaTIL3m743SPXaVuGvPKhLzRiODSg39E54NU78k1Ig==\n-----END PUBLIC KEY-----\n",
-  "client_signature": "MEQCIAfnYf0OXfDGlYn3IoHFTgpSbnVqyN7MGKmEcb51mG7qAiBGm6pW9eWviYj06kYrEDDlKjLgYp57NkwbcR7XbWx8ag==",
-  "server_data": "mercurius-device-server\nhttps://agent.example\nY2xpZW50LW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=\nc2VydmVyLW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=\nSHA256:f9af52ed546cfbfe191daa9e15ed1480b5cc5e47728d5e08e3da801414b354b3",
-  "server_fingerprint": "SHA256:6f9e1f4cd51172e3cf85346c83e1d0b06bf41aa0b2c02873520fcb3ae37e0cfe",
+  "client_public": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfUDkgEo8w2jmAZz4ERkIQG/mARLV\nZlDVYj7yd66IcpY2KrDdZKAb2c7y7dOIoYnLKFm4bB4KZl8ftYeWm8aI2g==\n-----END PUBLIC KEY-----\n",
+  "client_signature": "MEQCIHB+rtZMDg0mntpHba//F4m7RosziICcD1DDzbP6trcQAiBFjhXRVLwIwRVS9gELHmWTEjaQ+BrvGz/YKLOqGjR18A==",
+  "server_data": "mercurius-device-server\nhttps://agent.example\nY2xpZW50LW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=\nc2VydmVyLW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=\nSHA256:3b32c4f2f5aafd54fbeeb6c45ce26378a258b137ab010069ef9fd177c1f879b6",
+  "server_fingerprint": "SHA256:5db9fa2e4b59e04ad4a1d781ff9cfc80dd62e4311e7f31b8cd5c8edcde5967b5",
   "server_nonce": "c2VydmVyLW5vbmNlLWZvci10aGUtdGVzdC12ZWN0b3I=",
-  "server_private_test_only": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgItcT7LjgJT//bd1G\nwIUmISmQQ4M+NC7grNHrDLJc9MShRANCAATnFL575cIHx0YOQdjuIhG6mQKt1Fwd\nJgtpNX190K+t7AqxGxJCqICFEfNn1RptluzR4gxDgfFCxJAuOzZBbh/N\n-----END PRIVATE KEY-----\n",
-  "server_public": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5xS+e+XCB8dGDkHY7iIRupkCrdRc\nHSYLaTV9fdCvrewKsRsSQqiAhRHzZ9UabZbs0eIMQ4HxQsSQLjs2QW4fzQ==\n-----END PUBLIC KEY-----\n",
-  "server_signature": "MEUCIQDD+nnU0vtEEpaGany6nM1QxAUwJxIx6c85bqMkwEVpIwIgDwp6/Nh2nHBSQ6QlICQB3tElOqTyFevmj4QcMcjMraI="
+  "server_private_test_only": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgzg5ng/Qv7eodc/6q\nBVFuQI4mBaR1xQqyfDLL51rTTa2hRANCAASSvcgixoDu2o4s3WombdnfeGSsdJiV\nxjRKUG2j2g8GIIKeiYc/qdQ8jPuuaU9Gv6CdT/v+CJGouWrtFPX+MMPc\n-----END PRIVATE KEY-----\n",
+  "server_public": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkr3IIsaA7tqOLN1qJm3Z33hkrHSY\nlcY0SlBto9oPBiCCnomHP6nUPIz7rmlPRr+gnU/7/giRqLlq7RT1/jDD3A==\n-----END PUBLIC KEY-----\n",
+  "server_signature": "MEUCIQDD/GyukuwiaPDN86ixCW8/WpkPhlzO+Y+NXpJ6tLgUFAIgTtD88kRG3JXAydKKmpdKGdZGa5w7ZKm3BHWeK1DINPE="
 }

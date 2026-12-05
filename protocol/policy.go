@@ -49,3 +49,6 @@ func (p Policy) Validate() error {
 	}
 	return nil
 }
+
+// MaxRequestID caps a JSON-RPC id: an answer echoes it, so a long id would let the other side grow our answers.
+const MaxRequestID = 64
