@@ -1,0 +1,49 @@
+# mercurius-connect
+
+**English** | [Русский](README.ru.md) | [中文](README.cn.md)
+
+Connects your machine to your own [Mercurius](https://github.com/opencck/mercurius) agent. You run it on a computer
+or server you own; it dials out to your agent over WSS, proves its key, checks the agent's key, and then lets the
+agent work on the machine within what you allowed. Nothing listens for incoming connections.
+
+What it does not do: hide, install itself silently, raise its privileges, carry a server address or a code inside
+the binary, or switch off TLS checks.
+
+## Connect a machine
+
+Ask your agent to connect a machine. It sends you a command for Windows, Linux or macOS. The command downloads this
+program, checks its SHA-256 and runs:
+
+```
+mercurius-connect join --server https://agent.example --server-key SHA256:... --code ...
+```
+
+Before connecting it shows the agent's address and key and asks you to confirm. **Check the address**: anyone can
+post a command in a group chat. After that:
+
+```
+mercurius-connect run       # connect again later
+mercurius-connect forget    # delete this machine's key
+mercurius-connect version
+```
+
+Press Ctrl+C to disconnect. The key and settings live in your user's settings folder (`mercurius-connect/`),
+readable by you only. A proxy is taken from `HTTPS_PROXY` or `--proxy`.
+
+## Build
+
+Go 1.24 or newer, no C compiler:
+
+```
+CGO_ENABLED=0 go build ./cmd/mercurius-connect
+go vet ./... && go test ./...
+```
+
+Releases carry binaries for Windows, Linux and macOS (amd64, arm64), `SHA256SUMS` and build provenance:
+`gh attestation verify mercurius-connect-linux-amd64 --repo opencck/mercurius-connect`.
+
+The protocol and the design decisions are in [BRIEF.md](BRIEF.md) (in Russian).
+
+## License
+
+MIT

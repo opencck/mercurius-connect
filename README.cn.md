@@ -1,0 +1,46 @@
+# mercurius-connect
+
+[English](README.md) | [Русский](README.ru.md) | **中文**
+
+> 本文由模型翻译，尚未经人工审校；如有出入，以英文版为准。
+
+把你的机器连接到你自己的 [Mercurius](https://github.com/opencck/mercurius) 智能体。你在自己拥有的电脑或服务器上运行它；它通过
+WSS 主动连接你的智能体，证明自己的密钥，核对智能体的密钥，然后让智能体在你允许的范围内在这台机器上工作。它不监听任何传入连接。
+
+它不会做的事：隐藏自己、静默安装、提升权限、在程序中内置服务器地址或连接码、关闭 TLS 校验。
+
+## 连接一台机器
+
+让智能体连接一台机器。它会发给你一条适用于 Windows、Linux 或 macOS 的命令。该命令下载本程序、核对 SHA-256 后运行：
+
+```
+mercurius-connect join --server https://agent.example --server-key SHA256:... --code ...
+```
+
+连接之前，程序会显示智能体的地址和密钥并请你确认。**请核对地址**：群聊里任何人都可能发出这样的命令。之后：
+
+```
+mercurius-connect run       # 再次连接
+mercurius-connect forget    # 删除这台机器的密钥
+mercurius-connect version
+```
+
+按 Ctrl+C 断开。密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取。代理取自 `HTTPS_PROXY` 或 `--proxy`。
+
+## 构建
+
+需要 Go 1.24 或更新版本，无需 C 编译器：
+
+```
+CGO_ENABLED=0 go build ./cmd/mercurius-connect
+go vet ./... && go test ./...
+```
+
+发布版包含 Windows、Linux 和 macOS（amd64、arm64）的二进制文件、`SHA256SUMS` 以及构建来源证明：
+`gh attestation verify mercurius-connect-linux-amd64 --repo opencck/mercurius-connect`。
+
+协议与设计决定见 [BRIEF.md](BRIEF.md)（俄文）。
+
+## 许可证
+
+MIT
