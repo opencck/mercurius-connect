@@ -1,0 +1,201 @@
+// Command mercurius-connect connects this machine to a Mercurius agent its owner runs. It is a visible program: it
+// prints where it is connected and what is allowed, works as the user who started it, and stops on Ctrl+C.
+//
+// spec: brief/connections.md#видимость-и-локальная-политика
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"syscall"
+
+	"github.com/opencck/mercurius-connect/client"
+	"github.com/opencck/mercurius-connect/device"
+)
+
+// version is set at release: -ldflags "-X main.version=v1.2.3".
+var version = "dev"
+
+const usage = `mercurius-connect connects this machine to your Mercurius agent.
+
+  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--proxy URL]
+      first connection, with the command the agent sent you
+  mercurius-connect run [--proxy URL]
+      connect again with the saved server and key
+  mercurius-connect forget
+      delete the key of this machine; the agent can no longer use it
+  mercurius-connect version
+`
+
+type settings struct {
+	Server    string `json:"server"`
+	ServerKey string `json:"server_key"`
+}
+
+func configDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "mercurius-connect"), nil
+}
+
+func saveSettings(dir string, s settings) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(dir, 0o700)
+	b, _ := json.MarshalIndent(s, "", "  ")
+	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
+}
+
+func loadSettings(dir string) (settings, error) {
+	var s settings
+	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return s, err
+	}
+	err = json.Unmarshal(b, &s)
+	return s, err
+}
+
+type joinFlags struct {
+	server, serverKey, code, proxy string
+	yes                            bool
+}
+
+var fingerprintForm = regexp.MustCompile(`^SHA256:[0-9a-f]{64}$`)
+
+func parseJoin(args []string) (joinFlags, error) {
+	var f joinFlags
+	fs := flag.NewFlagSet("join", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.StringVar(&f.server, "server", "", "address of the agent")
+	fs.StringVar(&f.serverKey, "server-key", "", "fingerprint of the agent's key")
+	fs.StringVar(&f.code, "code", "", "one-time connect code")
+	fs.StringVar(&f.proxy, "proxy", "", "proxy for the connection")
+	fs.BoolVar(&f.yes, "yes", false, "do not ask before connecting")
+	if err := fs.Parse(args); err != nil {
+		return f, err
+	}
+	switch {
+	case f.server == "":
+		return f, errors.New("--server is required")
+	case !fingerprintForm.MatchString(f.serverKey):
+		return f, errors.New("--server-key must be SHA256: and 64 hex digits")
+	case f.code == "":
+		return f, errors.New("--code is required")
+	}
+	if _, err := client.Endpoint(f.server); err != nil {
+		return f, err
+	}
+	return f, nil
+}
+
+func info() device.Info {
+	i := device.Info{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	i.Host, _ = os.Hostname()
+	if u, err := user.Current(); err == nil {
+		i.User = u.Username
+	}
+	return i
+}
+
+func keyOf(dir string, create bool) (*device.Key, error) {
+	path := filepath.Join(dir, "device.key")
+	k, err := device.LoadKey(path)
+	if err == nil || !create || !errors.Is(err, os.ErrNotExist) {
+		return k, err
+	}
+	if k, err = device.GenerateKey(); err != nil {
+		return nil, err
+	}
+	return k, k.Save(path)
+}
+
+func connect(ctx context.Context, s settings, k *device.Key, code, proxy string, log *slog.Logger) error {
+	cfg := client.Config{Server: s.Server, ServerKey: s.ServerKey, Key: k, Proxy: proxy,
+		Hello: device.Hello{Role: "machine", Client: "mercurius-connect/" + version, Info: info(), Capabilities: []string{}, Enroll: code},
+		OnReady: func(r device.Ready) {
+			fmt.Printf("Connected to %s as %q. Ctrl+C disconnects.\n", s.Server, r.Name)
+		}}
+	fmt.Printf("This machine's key: %s\n", k.Fingerprint())
+	return client.Run(ctx, cfg, client.Handler(), log)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	dir, err := configDir()
+	if err != nil {
+		fail(err)
+	}
+	switch os.Args[1] {
+	case "version":
+		fmt.Println("mercurius-connect", version)
+	case "join":
+		f, err := parseJoin(os.Args[2:])
+		if err != nil {
+			fail(err)
+		}
+		if !f.yes && !client.Confirm(os.Stdin, os.Stdout, f.server, f.serverKey, nil) {
+			fmt.Println("Not connected.")
+			return
+		}
+		k, err := keyOf(dir, true)
+		if err != nil {
+			fail(err)
+		}
+		s := settings{Server: f.server, ServerKey: f.serverKey}
+		if err := saveSettings(dir, s); err != nil {
+			fail(err)
+		}
+		if err := connect(ctx, s, k, f.code, f.proxy, log); err != nil {
+			fail(err)
+		}
+	case "run":
+		fs := flag.NewFlagSet("run", flag.ExitOnError)
+		proxy := fs.String("proxy", "", "proxy for the connection")
+		_ = fs.Parse(os.Args[2:])
+		s, err := loadSettings(dir)
+		if err != nil {
+			fail(fmt.Errorf("not joined yet — run the join command the agent sent you (%w)", err))
+		}
+		k, err := keyOf(dir, false)
+		if err != nil {
+			fail(err)
+		}
+		if err := connect(ctx, s, k, "", *proxy, log); err != nil {
+			fail(err)
+		}
+	case "forget":
+		if err := os.Remove(filepath.Join(dir, "device.key")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fail(err)
+		}
+		_ = os.Remove(filepath.Join(dir, "config.json"))
+		fmt.Println("The key of this machine is deleted.")
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "mercurius-connect:", err)
+	os.Exit(1)
+}
