@@ -1,0 +1,129 @@
+{
+  "about": "Binary frames of the mercurius-device protocol: type, flags, stream (uint32 big endian), payload. max_data defaults to 32768.",
+  "max_data": 32768,
+  "cases": [
+    {
+      "name": "data_fin",
+      "hex": "01010000000168656c6c6f",
+      "valid": true,
+      "type": 1,
+      "flags": 1,
+      "stream": 1,
+      "payload_hex": "68656c6c6f"
+    },
+    {
+      "name": "data_empty",
+      "hex": "010000000002",
+      "valid": true,
+      "type": 1,
+      "flags": 0,
+      "stream": 2,
+      "payload_hex": ""
+    },
+    {
+      "name": "data_rst",
+      "hex": "01020000000363616e63656c6c6564",
+      "valid": true,
+      "type": 1,
+      "flags": 2,
+      "stream": 3,
+      "payload_hex": "63616e63656c6c6564"
+    },
+    {
+      "name": "credit",
+      "hex": "02000000000400010000",
+      "valid": true,
+      "type": 2,
+      "flags": 0,
+      "stream": 4,
+      "payload_hex": "00010000",
+      "delta": 65536
+    },
+    {
+      "name": "stream_max",
+      "hex": "0100ffffffff78",
+      "valid": true,
+      "type": 1,
+      "flags": 0,
+      "stream": 4294967295,
+      "payload_hex": "78"
+    },
+    {
+      "name": "data_at_limit",
+      "hex": "01000000000561616161",
+      "valid": true,
+      "type": 1,
+      "flags": 0,
+      "stream": 5,
+      "payload_hex": "61616161",
+      "max_data": 4
+    },
+    {
+      "name": "short",
+      "hex": "0101000000",
+      "valid": false,
+      "reason": "short"
+    },
+    {
+      "name": "unknown_type",
+      "hex": "030000000001",
+      "valid": false,
+      "reason": "type"
+    },
+    {
+      "name": "unknown_flag",
+      "hex": "010400000001",
+      "valid": false,
+      "reason": "flags"
+    },
+    {
+      "name": "fin_and_rst",
+      "hex": "010300000001",
+      "valid": false,
+      "reason": "flags"
+    },
+    {
+      "name": "stream_zero",
+      "hex": "010000000000",
+      "valid": false,
+      "reason": "stream"
+    },
+    {
+      "name": "credit_size",
+      "hex": "020000000001000100",
+      "valid": false,
+      "reason": "credit_size"
+    },
+    {
+      "name": "credit_zero",
+      "hex": "02000000000100000000",
+      "valid": false,
+      "reason": "credit_zero"
+    },
+    {
+      "name": "credit_flags",
+      "hex": "02010000000100000001",
+      "valid": false,
+      "reason": "credit_flags"
+    },
+    {
+      "name": "too_big",
+      "hex": "0100000000016161616161",
+      "valid": false,
+      "reason": "too_big",
+      "max_data": 4
+    },
+    {
+      "name": "rst_reason_long",
+      "hex": "0102000000016161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+      "valid": false,
+      "reason": "rst_reason"
+    },
+    {
+      "name": "rst_reason_binary",
+      "hex": "01020000000161000a",
+      "valid": false,
+      "reason": "rst_reason"
+    }
+  ]
+}
