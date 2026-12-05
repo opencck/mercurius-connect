@@ -57,3 +57,23 @@ func TestReadyLineSaysWhenTheOwnerHasToDecide(t *testing.T) {
 		t.Fatalf("pending: %q", pending)
 	}
 }
+
+// A join is a new registration: a key the agent revoked must not come back with the new code.
+func TestJoinMakesANewKey(t *testing.T) {
+	dir := t.TempDir()
+	first, err := newKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := newKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := loadKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Fingerprint() == second.Fingerprint() || kept.Fingerprint() != second.Fingerprint() {
+		t.Fatalf("join must replace the key: %s %s %s", first.Fingerprint(), second.Fingerprint(), kept.Fingerprint())
+	}
+}

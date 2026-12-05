@@ -111,16 +111,19 @@ func info() device.Info {
 	return i
 }
 
-func keyOf(dir string, create bool) (*device.Key, error) {
-	path := filepath.Join(dir, "device.key")
-	k, err := device.LoadKey(path)
-	if err == nil || !create || !errors.Is(err, os.ErrNotExist) {
-		return k, err
-	}
-	if k, err = device.GenerateKey(); err != nil {
+// loadKey is the key of this machine from its last join.
+func loadKey(dir string) (*device.Key, error) {
+	return device.LoadKey(filepath.Join(dir, "device.key"))
+}
+
+// newKey makes and keeps a new key: each join is a new registration, so a key the agent revoked never comes back with
+// a new code, and the old key stops working here.
+func newKey(dir string) (*device.Key, error) {
+	k, err := device.GenerateKey()
+	if err != nil {
 		return nil, err
 	}
-	return k, k.Save(path)
+	return k, k.Save(filepath.Join(dir, "device.key"))
 }
 
 func connect(ctx context.Context, s settings, k *device.Key, code, proxy string, log *slog.Logger) error {
@@ -166,7 +169,7 @@ func main() {
 			fmt.Println("Not connected.")
 			return
 		}
-		k, err := keyOf(dir, true)
+		k, err := newKey(dir)
 		if err != nil {
 			fail(err)
 		}
@@ -185,7 +188,7 @@ func main() {
 		if err != nil {
 			fail(fmt.Errorf("not joined yet — run the join command the agent sent you (%w)", err))
 		}
-		k, err := keyOf(dir, false)
+		k, err := loadKey(dir)
 		if err != nil {
 			fail(err)
 		}
