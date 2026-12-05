@@ -1,0 +1,422 @@
+package protocol
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Close codes of the connection.
+const (
+	CloseNormal   = 1000
+	CloseDenied   = 4001
+	CloseProtocol = 4002
+	CloseVersion  = 4003
+	CloseLinked   = 4009
+)
+
+// JSON-RPC error codes.
+const (
+	CodeParse          = -32700
+	CodeInvalid        = -32600
+	CodeMethodNotFound = -32601
+	CodeServerError    = -32000
+	CodeBusy           = -32005
+)
+
+// writeTimeout guards one message: a peer that stops reading must not hold the writer forever.
+//
+// ref: references/yamux/mux.go@98ba9c9:L70 (ConnectionWriteTimeout) — 10 s, then the session ends
+const writeTimeout = 10 * time.Second
+
+var (
+	// ErrMethodNotFound is what a handler returns for a method it does not know.
+	ErrMethodNotFound = errors.New("method not found")
+	// ErrStreamsLimit: the connection already holds as many streams as the policy allows.
+	ErrStreamsLimit = errors.New("streams limit reached")
+	// ErrStreamExists: the stream number is in use.
+	ErrStreamExists = errors.New("stream number in use")
+	// ErrClosed: the session is over.
+	ErrClosed = errors.New("session closed")
+)
+
+// Conn is the transport of a session: one WebSocket in practice.
+type Conn interface {
+	WriteText(ctx context.Context, b []byte) error
+	WriteBinary(ctx context.Context, b []byte) error
+	Read(ctx context.Context) (binary bool, b []byte, err error)
+	Close(code int, reason string) error
+}
+
+// Handler answers the requests and notifications of the other side. It knows a closed list of methods: anything
+// else gets ErrMethodNotFound.
+type Handler func(ctx context.Context, s *Session, method string, params json.RawMessage) (any, error)
+
+// RPCError is a JSON-RPC error answer.
+type RPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *RPCError) Error() string { return "rpc error " + strconv.Itoa(e.Code) + ": " + e.Message }
+
+type outMsg struct {
+	binary bool
+	data   []byte
+	done   chan error
+}
+
+type rpcMessage struct {
+	JSONRPC string           `json:"jsonrpc"`
+	ID      *json.RawMessage `json:"id,omitempty"`
+	Method  string           `json:"method,omitempty"`
+	Params  json.RawMessage  `json:"params,omitempty"`
+	Result  json.RawMessage  `json:"result,omitempty"`
+	Error   *RPCError        `json:"error,omitempty"`
+}
+
+// Session carries JSON-RPC both ways and the streams of one connection. One writer sends everything: control
+// (JSON-RPC, credit, reset) always before data, and data frames of different streams take turns one frame each,
+// so a stream out of credit or a big transfer never delays a request or another stream.
+//
+// spec: brief/connections.md#кадры-и-потоки
+// ref: references/yamux/session.go@98ba9c9:L480-L530 (send) — one send queue there; here control goes first
+type Session struct {
+	conn    Conn
+	pol     Policy
+	handler Handler
+
+	ctrl chan outMsg
+	data chan outMsg
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closed    chan struct{}
+	closeOnce sync.Once
+	err       error
+
+	mu      sync.Mutex
+	streams map[uint32]*Stream
+	pending map[uint64]chan rpcMessage
+	nextID  uint64
+	serving int
+
+	dropped atomic.Int64
+}
+
+// NewSession wraps a connection whose handshake is done.
+func NewSession(c Conn, p Policy, h Handler) *Session {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Session{
+		conn: c, pol: p, handler: h,
+		ctrl: make(chan outMsg, 256), data: make(chan outMsg),
+		ctx: ctx, cancel: cancel, closed: make(chan struct{}),
+		streams: map[uint32]*Stream{}, pending: map[uint64]chan rpcMessage{},
+	}
+}
+
+// Policy is the policy of the session.
+func (s *Session) Policy() Policy { return s.pol }
+
+// Dropped counts frames for streams that are not open — legal after a reset, so counted, not fatal.
+func (s *Session) Dropped() int64 { return s.dropped.Load() }
+
+// Done is closed when the session ends.
+func (s *Session) Done() <-chan struct{} { return s.closed }
+
+// Run reads until the connection ends. A frame the protocol does not allow closes it with 4002.
+func (s *Session) Run(ctx context.Context) error {
+	go s.writer()
+	go func() {
+		select {
+		case <-ctx.Done():
+			s.fail(ctx.Err(), CloseNormal, "")
+		case <-s.closed:
+		}
+	}()
+	for {
+		binary, b, err := s.conn.Read(s.ctx)
+		if err != nil {
+			s.fail(err, CloseNormal, "")
+			return s.err
+		}
+		if binary {
+			err = s.onFrame(b)
+		} else {
+			err = s.onText(b)
+		}
+		if err != nil {
+			var pe *ProtocolError
+			if errors.As(err, &pe) {
+				s.fail(err, CloseProtocol, pe.Reason)
+			} else {
+				s.fail(err, CloseNormal, "")
+			}
+			return s.err
+		}
+	}
+}
+
+// Close ends the session.
+func (s *Session) Close() { s.fail(ErrClosed, CloseNormal, "") }
+
+func (s *Session) fail(err error, code int, reason string) {
+	s.closeOnce.Do(func() {
+		s.err = err
+		_ = s.conn.Close(code, reason)
+		s.cancel()
+		close(s.closed)
+	})
+}
+
+func (s *Session) writer() {
+	for {
+		select {
+		case m := <-s.ctrl:
+			s.write(m)
+			continue
+		default:
+		}
+		select {
+		case m := <-s.ctrl:
+			s.write(m)
+		case m := <-s.data:
+			s.write(m)
+		case <-s.closed:
+			return
+		}
+	}
+}
+
+func (s *Session) write(m outMsg) {
+	ctx, cancel := context.WithTimeout(s.ctx, writeTimeout)
+	defer cancel()
+	var err error
+	if m.binary {
+		err = s.conn.WriteBinary(ctx, m.data)
+	} else {
+		err = s.conn.WriteText(ctx, m.data)
+	}
+	if m.done != nil {
+		m.done <- err
+	}
+	if err != nil {
+		s.fail(err, CloseNormal, "")
+	}
+}
+
+func (s *Session) sendCtrl(ctx context.Context, binary bool, b []byte) error {
+	select {
+	case s.ctrl <- outMsg{binary: binary, data: b}:
+		return nil
+	case <-s.closed:
+		return ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// sendData hands one data frame to the writer and waits until it is written: a stream has at most one frame
+// queued, so streams take turns.
+func (s *Session) sendData(ctx context.Context, b []byte) error {
+	m := outMsg{binary: true, data: b, done: make(chan error, 1)}
+	select {
+	case s.data <- m:
+	case <-s.closed:
+		return ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-m.done:
+		return err
+	case <-s.closed:
+		return ErrClosed
+	}
+}
+
+// OpenStream registers a stream whose number a request named. Both sides call it: the opener before it sends the
+// request, the other side when it accepts it.
+func (s *Session) OpenStream(id uint32) (*Stream, error) {
+	if id == 0 {
+		return nil, fmt.Errorf("stream 0 is reserved")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-s.closed:
+		return nil, ErrClosed
+	default:
+	}
+	if _, ok := s.streams[id]; ok {
+		return nil, ErrStreamExists
+	}
+	if len(s.streams) >= s.pol.Streams {
+		return nil, ErrStreamsLimit
+	}
+	st := newStream(s, id)
+	s.streams[id] = st
+	return st, nil
+}
+
+// Stream is an open stream by number.
+func (s *Session) Stream(id uint32) (*Stream, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.streams[id]
+	return st, ok
+}
+
+func (s *Session) forget(id uint32) {
+	s.mu.Lock()
+	delete(s.streams, id)
+	s.mu.Unlock()
+}
+
+func (s *Session) onFrame(b []byte) error {
+	f, err := DecodeFrame(b, s.pol.Frame)
+	if err != nil {
+		return err
+	}
+	st, ok := s.Stream(f.Stream)
+	if !ok {
+		s.dropped.Add(1)
+		return nil
+	}
+	if f.Type == TypeCredit {
+		d, _ := f.Credit()
+		return st.addCredit(d)
+	}
+	return st.receive(f)
+}
+
+func (s *Session) onText(b []byte) error {
+	if len(b) > MaxText {
+		return violation("text_too_big")
+	}
+	var m rpcMessage
+	if err := json.Unmarshal(b, &m); err != nil || m.JSONRPC != "2.0" {
+		return violation("jsonrpc")
+	}
+	if m.Method != "" {
+		s.mu.Lock()
+		busy := s.serving >= MaxPendingRequests
+		if !busy {
+			s.serving++
+		}
+		s.mu.Unlock()
+		if busy {
+			if m.ID != nil {
+				return s.reply(*m.ID, nil, &RPCError{Code: CodeBusy, Message: "too many requests"})
+			}
+			return nil
+		}
+		go s.serve(m)
+		return nil
+	}
+	if m.ID == nil {
+		return violation("jsonrpc")
+	}
+	id, err := strconv.ParseUint(string(*m.ID), 10, 64)
+	if err != nil {
+		s.dropped.Add(1)
+		return nil
+	}
+	s.mu.Lock()
+	ch, ok := s.pending[id]
+	delete(s.pending, id)
+	s.mu.Unlock()
+	if ok {
+		ch <- m
+	}
+	return nil
+}
+
+func (s *Session) serve(m rpcMessage) {
+	defer func() {
+		s.mu.Lock()
+		s.serving--
+		s.mu.Unlock()
+	}()
+	res, err := s.handler(s.ctx, s, m.Method, m.Params)
+	if m.ID == nil {
+		return
+	}
+	var rpcErr *RPCError
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrMethodNotFound):
+		rpcErr = &RPCError{Code: CodeMethodNotFound, Message: "method not found"}
+	case errors.As(err, &rpcErr):
+	default:
+		rpcErr = &RPCError{Code: CodeServerError, Message: err.Error()}
+	}
+	_ = s.reply(*m.ID, res, rpcErr)
+}
+
+func (s *Session) reply(id json.RawMessage, result any, rpcErr *RPCError) error {
+	out := rpcMessage{JSONRPC: "2.0", ID: &id, Error: rpcErr}
+	if rpcErr == nil {
+		raw, err := json.Marshal(result)
+		if err != nil {
+			out.Error = &RPCError{Code: CodeServerError, Message: "result does not encode"}
+		} else {
+			out.Result = raw
+		}
+	}
+	b, _ := json.Marshal(out)
+	return s.sendCtrl(s.ctx, false, b)
+}
+
+// Request calls a method of the other side and decodes the result into result (nil — ignore it).
+func (s *Session) Request(ctx context.Context, method string, params any, result any) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	ch := make(chan rpcMessage, 1)
+	s.mu.Lock()
+	s.nextID++
+	id := s.nextID
+	s.pending[id] = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, id)
+		s.mu.Unlock()
+	}()
+	idRaw := json.RawMessage(strconv.FormatUint(id, 10))
+	b, _ := json.Marshal(rpcMessage{JSONRPC: "2.0", ID: &idRaw, Method: method, Params: raw})
+	if err := s.sendCtrl(ctx, false, b); err != nil {
+		return err
+	}
+	select {
+	case m := <-ch:
+		if m.Error != nil {
+			return m.Error
+		}
+		if result != nil && len(m.Result) > 0 {
+			return json.Unmarshal(m.Result, result)
+		}
+		return nil
+	case <-s.closed:
+		return ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Notify sends a notification: no answer comes.
+func (s *Session) Notify(ctx context.Context, method string, params any) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	b, _ := json.Marshal(rpcMessage{JSONRPC: "2.0", Method: method, Params: raw})
+	return s.sendCtrl(ctx, false, b)
+}
