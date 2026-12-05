@@ -31,10 +31,11 @@ The agent runs commands here in bash, CMD or PowerShell. Every command is printe
 and written to `actions.log` next to the key. To limit it, put `policy.json` there:
 
 ```
-{"shells": ["powershell"], "cwd": ["C:\Work"]}
+{"shells": ["powershell"], "cwd": ["C:\\Work"], "files": ["C:\\Work"]}
 ```
 
-`shells` — the shells allowed; `cwd` — the folders a command may start in. `cwd` limits only the starting folder:
+`shells` — the shells allowed; `cwd` — the folders a command may start in; `files` — the folders whose files the
+agent may list, read and write (by default your home folder). `cwd` limits only the starting folder:
 a command still reads whatever your user may. No file — every shell of this machine and any folder.
 
 Press Ctrl+C to disconnect. The key and settings live in your user's settings folder (`mercurius-connect/`),

@@ -1,0 +1,301 @@
+// Package files moves files of this machine for the agent: a list of a folder, a file read out, a file written in —
+// only inside the folders the local policy allows, never half-written.
+//
+// spec: brief/connections.md#файлы-машины
+// ref: references/hermes-agent/tools/file_tools.py@e96221fa:L173-L200 (_is_blocked_device) — the literal path and its
+//
+//	final real path are both checked, so a link is no way around the guard; here the guard is the allowed folders,
+//	only regular files are read, and a write is a temporary file renamed after its sum matches
+package files
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+
+	"github.com/opencck/mercurius-connect/shell"
+)
+
+// MaxEntries of a folder list; more — cut.
+const MaxEntries = 1000
+
+// Entry is one name of a folder.
+type Entry struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"`
+}
+
+func refused(reason string) error { return &shell.Refused{Reason: reason} }
+
+// roots are the folders files may be in: the policy's, else the home of the user of the client.
+func roots(p shell.Policy) []string {
+	if len(p.Files) > 0 {
+		return p.Files
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return []string{home}
+	}
+	return nil
+}
+
+// spelled refuses a path by how it is written: relative, with .., too long, or on another machine (Б27, Б30).
+func spelled(path string) error {
+	switch {
+	case len(path) > 1024 || strings.ContainsRune(path, 0):
+		return refused("a bad path")
+	case len(path) >= 2 && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/'):
+		return refused("a path on another machine or a device path")
+	case !filepath.IsAbs(path):
+		return refused("the path must be absolute")
+	}
+	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if part == ".." {
+			return refused("the path must not contain ..")
+		}
+	}
+	return nil
+}
+
+// within: the real path is inside one of the allowed folders (by their real paths too).
+func within(p shell.Policy, real string) error {
+	for _, root := range roots(p) {
+		r, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(r, real)
+		if err != nil {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			rel = strings.ToLower(rel)
+		}
+		if rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)) {
+			return nil
+		}
+	}
+	return refused("the path is outside the folders this machine allows for files")
+}
+
+// existing resolves a path that must exist and lie inside the allowed folders.
+func existing(p shell.Policy, path string) (string, error) {
+	if err := spelled(path); err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", refused("no such file or folder")
+	}
+	return real, within(p, real)
+}
+
+// List names what a folder holds, folders and files, sorted.
+func List(p shell.Policy, path string) ([]Entry, bool, error) {
+	real, err := existing(p, path)
+	if err != nil {
+		return nil, false, err
+	}
+	dir, err := os.ReadDir(real)
+	if err != nil {
+		return nil, false, refused("not a folder that can be read")
+	}
+	var out []Entry
+	for _, d := range dir {
+		if len(out) >= MaxEntries {
+			return out, true, nil
+		}
+		e := Entry{Name: d.Name(), Type: "f"}
+		if info, err := d.Info(); err == nil {
+			e.Size, e.Mtime = info.Size(), info.ModTime().Unix()
+		}
+		switch {
+		case d.Type()&os.ModeSymlink != 0:
+			e.Type = "l"
+		case d.IsDir():
+			e.Type, e.Size = "d", 0
+		}
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, false, nil
+}
+
+// Outgoing is a file checked, measured and hashed, ready to be sent.
+type Outgoing struct {
+	f    *os.File
+	Size int64
+	Sum  string
+}
+
+// Open checks a file and hashes it before anything is sent: the answer to the server carries its size and sum, the
+// bytes follow. A file bigger than max is refused before reading.
+func Open(ctx context.Context, p shell.Policy, path string, max int64) (*Outgoing, error) {
+	real, err := existing(p, path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(real)
+	if err != nil {
+		return nil, refused("the file cannot be opened")
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, refused("not a regular file")
+	}
+	if st.Size() > max {
+		_ = f.Close()
+		return nil, refused("the file is bigger than allowed")
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(contextReader{ctx, f}, max+1))
+	if err != nil || n > max {
+		_ = f.Close()
+		return nil, refused("the file cannot be read or grew over the limit")
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, refused("the file cannot be read")
+	}
+	return &Outgoing{f: f, Size: n, Sum: hex.EncodeToString(h.Sum(nil))}, nil
+}
+
+// Send copies the file into w, exactly Size bytes: a file that changed after Open shows as a wrong sum on the other
+// side. It closes the file.
+func (o *Outgoing) Send(ctx context.Context, w io.Writer) error {
+	defer o.f.Close()
+	n, err := io.Copy(w, io.LimitReader(contextReader{ctx, o.f}, o.Size))
+	if err == nil && n != o.Size {
+		return refused("the file shrank while sent")
+	}
+	return err
+}
+
+// Close drops a file that is not sent.
+func (o *Outgoing) Close() { _ = o.f.Close() }
+
+// Read is Open and Send at once: the size and the sum.
+func Read(ctx context.Context, p shell.Policy, path string, max int64, w io.Writer) (int64, string, error) {
+	o, err := Open(ctx, p, path, max)
+	if err != nil {
+		return 0, "", err
+	}
+	if err := o.Send(ctx, w); err != nil {
+		return 0, "", err
+	}
+	return o.Size, o.Sum, nil
+}
+
+// Incoming is a file about to be received: checked, with its temporary file in the target's folder.
+type Incoming struct {
+	tmp    *os.File
+	target string
+	size   int64
+	sum    string
+}
+
+// Prepare checks where a file goes before any byte comes: inside the allowed folders, not through a link, not over an
+// existing file without overwrite (Б27).
+func Prepare(p shell.Policy, path string, size int64, sum string, overwrite bool) (*Incoming, error) {
+	if err := spelled(path); err != nil {
+		return nil, err
+	}
+	if size < 0 || len(sum) != 64 {
+		return nil, refused("a bad size or sum")
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return nil, refused("the folder does not exist")
+	}
+	if err := within(p, dir); err != nil {
+		return nil, err
+	}
+	target := filepath.Join(dir, filepath.Base(path))
+	if st, err := os.Lstat(target); err == nil {
+		switch {
+		case st.Mode()&os.ModeSymlink != 0:
+			return nil, refused("the target is a link")
+		case !st.Mode().IsRegular():
+			return nil, refused("the target is not a regular file")
+		case !overwrite:
+			return nil, refused("the file exists; overwrite was not asked")
+		}
+	}
+	tmp, err := os.CreateTemp(dir, ".mercurius-*.part")
+	if err != nil {
+		return nil, refused("the folder cannot be written")
+	}
+	return &Incoming{tmp: tmp, target: target, size: size, sum: strings.ToLower(sum)}, nil
+}
+
+// Receive writes r into the temporary file and renames it over the target only when the size and the sum match; it
+// removes the temporary file otherwise.
+func (in *Incoming) Receive(ctx context.Context, r io.Reader) (int64, error) {
+	done := false
+	defer func() {
+		if !done {
+			_ = in.tmp.Close()
+			_ = os.Remove(in.tmp.Name())
+		}
+	}()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(in.tmp, h), io.LimitReader(contextReader{ctx, r}, in.size+1))
+	if err != nil {
+		return n, err
+	}
+	if n != in.size {
+		return n, refused("the size does not match")
+	}
+	if hex.EncodeToString(h.Sum(nil)) != in.sum {
+		return n, refused("the sum does not match")
+	}
+	if err := in.tmp.Close(); err != nil {
+		return n, err
+	}
+	if err := os.Rename(in.tmp.Name(), in.target); err != nil {
+		return n, refused("the file cannot be replaced")
+	}
+	done = true
+	return n, nil
+}
+
+// Drop removes the temporary file of a transfer that does not happen.
+func (in *Incoming) Drop() {
+	_ = in.tmp.Close()
+	_ = os.Remove(in.tmp.Name())
+}
+
+// Write is Prepare and Receive at once.
+func Write(ctx context.Context, p shell.Policy, path string, size int64, sum string, overwrite bool, r io.Reader) (int64, error) {
+	in, err := Prepare(p, path, size, sum, overwrite)
+	if err != nil {
+		return 0, err
+	}
+	return in.Receive(ctx, r)
+}
+
+// contextReader stops a copy once ctx ends.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(b []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := c.r.Read(b)
+	if errors.Is(err, context.Canceled) {
+		return n, err
+	}
+	return n, err
+}

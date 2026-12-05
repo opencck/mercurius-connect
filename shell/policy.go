@@ -22,6 +22,8 @@ type Policy struct {
 	Shells []string `json:"shells,omitempty"`
 	// Cwd — folders a command may start in (and anything inside them); empty — any.
 	Cwd []string `json:"cwd,omitempty"`
+	// Files — folders whose files the agent may list, read and write; empty — the home folder of the user.
+	Files []string `json:"files,omitempty"`
 }
 
 // LoadPolicy reads policy.json from the folder of the client; no file — the default policy.

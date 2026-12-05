@@ -29,10 +29,10 @@ mercurius-connect version
 `actions.log`。如需限制，请在那里放置 `policy.json`：
 
 ```
-{"shells": ["powershell"], "cwd": ["C:\Work"]}
+{"shells": ["powershell"], "cwd": ["C:\\Work"], "files": ["C:\\Work"]}
 ```
 
-`shells` — 允许的 shell；`cwd` — 命令可以开始的文件夹。`cwd` 只限制起始文件夹：命令仍然可以读取你的用户能读取的
+`shells` — 允许的 shell；`cwd` — 命令可以开始的文件夹；`files` — 代理可以列出、读取和写入其中文件的文件夹（默认是你的主文件夹）。`cwd` 只限制起始文件夹：命令仍然可以读取你的用户能读取的
 任何内容。没有该文件 — 允许本机所有 shell 和任意文件夹。
 
 按 Ctrl+C 断开。密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取。代理取自 `HTTPS_PROXY` 或 `--proxy`。

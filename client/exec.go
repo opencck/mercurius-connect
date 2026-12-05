@@ -38,6 +38,8 @@ type Exec struct {
 	Policy shell.Policy
 	tell   func(Event)
 	slots  chan struct{}
+	// transfers of files at once
+	transfers chan struct{}
 }
 
 // NewExec — tell may be nil.
@@ -45,7 +47,7 @@ func NewExec(p shell.Policy, tell func(Event)) *Exec {
 	if tell == nil {
 		tell = func(Event) {}
 	}
-	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning)}
+	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers)}
 }
 
 // Capabilities are what the client says in hello: exec:<shell> for every shell it would run.
@@ -54,7 +56,7 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	return out
+	return append(out, "files")
 }
 
 func (e *Exec) run(ctx context.Context, params json.RawMessage) (any, error) {

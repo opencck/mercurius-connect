@@ -91,6 +91,18 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.run(ctx, params)
 			}
+		case "file.list":
+			if ex != nil {
+				return ex.fileList(params)
+			}
+		case "file.read":
+			if ex != nil {
+				return ex.fileRead(ctx, s, params)
+			}
+		case "file.write":
+			if ex != nil {
+				return ex.fileWrite(ctx, s, params)
+			}
 		}
 		return nil, protocol.ErrMethodNotFound
 	}
