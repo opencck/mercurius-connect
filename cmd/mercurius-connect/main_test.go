@@ -4,7 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/opencck/mercurius-connect/device"
 )
 
 func TestSettingsRoundTrip(t *testing.T) {
@@ -43,3 +46,14 @@ func TestJoinFlags(t *testing.T) {
 }
 
 const sixtyFour = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func TestReadyLineSaysWhenTheOwnerHasToDecide(t *testing.T) {
+	active := readyLine("https://agent.example", device.Ready{Name: "desk"})
+	pending := readyLine("https://agent.example", device.Ready{Name: "desk", Status: "pending"})
+	if !strings.Contains(active, "Connected") || strings.Contains(active, "approval") {
+		t.Fatalf("active: %q", active)
+	}
+	if !strings.Contains(pending, "approval") {
+		t.Fatalf("pending: %q", pending)
+	}
+}

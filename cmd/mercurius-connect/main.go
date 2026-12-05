@@ -127,10 +127,19 @@ func connect(ctx context.Context, s settings, k *device.Key, code, proxy string,
 	cfg := client.Config{Server: s.Server, ServerKey: s.ServerKey, Key: k, Proxy: proxy,
 		Hello: device.Hello{Role: "machine", Client: "mercurius-connect/" + version, Info: info(), Capabilities: []string{}, Enroll: code},
 		OnReady: func(r device.Ready) {
-			fmt.Printf("Connected to %s as %q. Ctrl+C disconnects.\n", s.Server, r.Name)
+			fmt.Println(readyLine(s.Server, r))
 		}}
 	fmt.Printf("This machine's key: %s\n", k.Fingerprint())
 	return client.Run(ctx, cfg, client.Handler(), log)
+}
+
+// readyLine is what the person sees after each successful handshake: a machine of a participant waits on the line
+// until the owner of the agent allows it, and the agent does not use it before that.
+func readyLine(server string, r device.Ready) string {
+	if r.Status == "pending" {
+		return fmt.Sprintf("Connected to %s as %q; waiting for the owner's approval. Ctrl+C disconnects.", server, r.Name)
+	}
+	return fmt.Sprintf("Connected to %s as %q. Ctrl+C disconnects.", server, r.Name)
 }
 
 func main() {

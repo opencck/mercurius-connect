@@ -80,6 +80,8 @@ type Ready struct {
 	Type   string `json:"type"`
 	Device string `json:"device"`
 	Name   string `json:"name"`
+	// Status is "pending" while the device waits for the owner of the agent to allow it; empty or "active" otherwise.
+	Status string `json:"status,omitempty"`
 }
 
 // Denied ends a handshake that did not; it is also the error ClientHandshake returns for it.
