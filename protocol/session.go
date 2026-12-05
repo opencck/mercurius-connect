@@ -105,6 +105,8 @@ type Session struct {
 	pending map[uint64]chan rpcMessage
 	nextID  uint64
 	serving int
+	// running holds the cancel of each incoming request being served, by its raw id: $/cancel ends it
+	running map[string]context.CancelFunc
 
 	dropped atomic.Int64
 }
@@ -117,6 +119,7 @@ func NewSession(c Conn, p Policy, h Handler) *Session {
 		ctrl: make(chan outMsg, 256), data: make(chan outMsg),
 		ctx: ctx, cancel: cancel, closed: make(chan struct{}),
 		streams: map[uint32]*Stream{}, pending: map[uint64]chan rpcMessage{},
+		running: map[string]context.CancelFunc{},
 	}
 }
 
@@ -221,6 +224,25 @@ func (s *Session) sendCtrl(ctx context.Context, binary bool, b []byte) error {
 	}
 }
 
+// CancelMethod is the notification that stops a request the caller no longer waits for: {"id": <its id>}.
+const CancelMethod = "$/cancel"
+
+// cancelRunning ends the incoming request $/cancel names; an unknown or finished one is ignored.
+func (s *Session) cancelRunning(params json.RawMessage) {
+	var p struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if json.Unmarshal(params, &p) != nil || len(p.ID) == 0 || len(p.ID) > MaxRequestID+2 {
+		return
+	}
+	s.mu.Lock()
+	cancel, ok := s.running[string(p.ID)]
+	s.mu.Unlock()
+	if ok {
+		cancel()
+	}
+}
+
 // sendData hands one data frame to the writer and waits until it is written: a stream has at most one frame
 // queued, so streams take turns. queued says whether the frame reached the writer: one that did not used no window.
 func (s *Session) sendData(ctx context.Context, b []byte) (queued bool, err error) {
@@ -309,6 +331,10 @@ func (s *Session) onText(b []byte) error {
 	if m.ID != nil && len(*m.ID) > MaxRequestID+2 {
 		return violation("jsonrpc_id")
 	}
+	if m.Method == CancelMethod {
+		s.cancelRunning(m.Params)
+		return nil
+	}
 	if m.Method != "" {
 		s.mu.Lock()
 		busy := s.serving >= MaxPendingRequests
@@ -349,7 +375,22 @@ func (s *Session) serve(m rpcMessage) {
 		s.serving--
 		s.mu.Unlock()
 	}()
-	res, err := s.handler(s.ctx, s, m.Method, m.Params)
+	ctx := s.ctx
+	if m.ID != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(s.ctx)
+		key := string(*m.ID)
+		s.mu.Lock()
+		s.running[key] = cancel
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			delete(s.running, key)
+			s.mu.Unlock()
+			cancel()
+		}()
+	}
+	res, err := s.handler(ctx, s, m.Method, m.Params)
 	if m.ID == nil {
 		return
 	}
@@ -413,6 +454,10 @@ func (s *Session) Request(ctx context.Context, method string, params any, result
 	case <-s.closed:
 		return ErrClosed
 	case <-ctx.Done():
+		// nobody waits for the answer any more: the other side stops the work
+		nctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+		_ = s.Notify(nctx, CancelMethod, map[string]json.RawMessage{"id": idRaw})
+		cancel()
 		return ctx.Err()
 	}
 }

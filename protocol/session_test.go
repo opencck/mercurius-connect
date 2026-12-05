@@ -375,3 +375,29 @@ func TestWriterFailsWhenConnectionCloses(t *testing.T) {
 		t.Fatal("writer hangs after the connection closed")
 	}
 }
+
+// A request the caller stops waiting for is cancelled on the other side: its handler sees its context end.
+func TestCancelStopsTheHandler(t *testing.T) {
+	stopped := make(chan struct{})
+	slow := func(ctx context.Context, s *Session, method string, params json.RawMessage) (any, error) {
+		if method != "slow" {
+			return nil, ErrMethodNotFound
+		}
+		select {
+		case <-ctx.Done():
+			close(stopped)
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return "finished", nil
+		}
+	}
+	p := newPair(t, testPolicy(), echoHandler, slow)
+	if err := p.a.Request(ctxT(t, 100*time.Millisecond), "slow", nil, nil); err == nil {
+		t.Fatal("the request was not cut")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the handler did not see $/cancel")
+	}
+}
