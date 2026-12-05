@@ -70,3 +70,11 @@ func TestExecIsLimitedToFourAtOnce(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A carriage return or an escape in a command cannot hide it from the person at the machine.
+func TestTheLineShownHasNoControlCharacters(t *testing.T) {
+	line := describe(shell.Request{Shell: "cmd", Command: "del x\r\x1b[2Kdir"})
+	if strings.ContainsAny(line, "\r\x1b") {
+		t.Fatalf("%q", line)
+	}
+}

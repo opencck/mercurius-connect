@@ -72,6 +72,11 @@ func (p Policy) folder(asked *string) (string, error) {
 	} else if home, err := os.UserHomeDir(); err == nil {
 		dir = home
 	}
+	// a folder on another machine is refused by its spelling: resolving it would already reach that machine and send
+	// the user's credentials there
+	if remote(dir) {
+		return "", &Refused{"a folder on another machine or a device path"}
+	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", &Refused{"the folder does not exist"}
@@ -89,6 +94,10 @@ func (p Policy) folder(asked *string) (string, error) {
 		}
 	}
 	return "", &Refused{"the folder is outside the folders this machine allows"}
+}
+
+func remote(dir string) bool {
+	return len(dir) >= 2 && (dir[0] == '\\' || dir[0] == '/') && (dir[1] == '\\' || dir[1] == '/')
 }
 
 func inside(path, root string) bool {

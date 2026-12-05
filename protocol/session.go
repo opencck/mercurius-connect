@@ -349,7 +349,16 @@ func (s *Session) onText(b []byte) error {
 			}
 			return nil
 		}
-		go s.serve(m)
+		// registered here, before the goroutine: a $/cancel read next must find it
+		ctx, cancel := context.WithCancel(s.ctx)
+		key := ""
+		if m.ID != nil {
+			key = string(*m.ID)
+			s.mu.Lock()
+			s.running[key] = cancel
+			s.mu.Unlock()
+		}
+		go s.serve(ctx, cancel, key, m)
 		return nil
 	}
 	if m.ID == nil {
@@ -370,27 +379,16 @@ func (s *Session) onText(b []byte) error {
 	return nil
 }
 
-func (s *Session) serve(m rpcMessage) {
+func (s *Session) serve(ctx context.Context, cancel context.CancelFunc, key string, m rpcMessage) {
 	defer func() {
 		s.mu.Lock()
 		s.serving--
-		s.mu.Unlock()
-	}()
-	ctx := s.ctx
-	if m.ID != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(s.ctx)
-		key := string(*m.ID)
-		s.mu.Lock()
-		s.running[key] = cancel
-		s.mu.Unlock()
-		defer func() {
-			s.mu.Lock()
+		if key != "" {
 			delete(s.running, key)
-			s.mu.Unlock()
-			cancel()
-		}()
-	}
+		}
+		s.mu.Unlock()
+		cancel()
+	}()
 	res, err := s.handler(ctx, s, m.Method, m.Params)
 	if m.ID == nil {
 		return

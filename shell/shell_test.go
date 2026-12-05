@@ -163,3 +163,35 @@ func TestPowerShellGetsTheCommandUnchanged(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
+
+// A folder on another machine is refused by its spelling, before any file system call reaches it (Б2 of the review).
+func TestARemoteFolderIsRefusedBeforeItIsTouched(t *testing.T) {
+	for _, dir := range []string{`\evil\share`, `//evil/share`, `\?\C:\Work`, `\.\pipe\x`} {
+		d := dir
+		var refused *Refused
+		if _, err := run(t, Request{Shell: native(), Command: "echo x", Cwd: &d, Timeout: 10, Output: 4096}, Policy{}); !errors.As(err, &refused) {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+}
+
+func TestMoreLoadersAreRefused(t *testing.T) {
+	for _, name := range []string{"COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH", "CORECLR_PROFILER", "COMPlus_x", "DOTNET_STARTUP_HOOKS", "PSExecutionPolicyPreference"} {
+		var refused *Refused
+		if _, err := run(t, Request{Shell: native(), Command: "echo x", Env: map[string]string{name: "x"}, Timeout: 10, Output: 4096}, Policy{}); !errors.As(err, &refused) {
+			t.Errorf("%s was let through: %v", name, err)
+		}
+	}
+}
+
+func TestMaskCoversPowerShellAndNetUse(t *testing.T) {
+	for _, s := range []string{
+		`ConvertTo-SecureString 'hunter2' -AsPlainText -Force`,
+		`New-Object PSCredential u, (ConvertTo-SecureString -String hunter2 -AsPlainText -Force) -Password hunter2`,
+		`net use \h\s hunter2 /user:u`,
+	} {
+		if strings.Contains(Mask(s), "hunter2") {
+			t.Errorf("%s → %s", s, Mask(s))
+		}
+	}
+}

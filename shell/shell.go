@@ -70,7 +70,7 @@ func (e *NoShell) Error() string { return "no shell " + e.Shell }
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
 // forbidden names make a read run code: the loader, the start of shells, where programs are found (Б17).
-var forbidden = regexp.MustCompile(`(?i)^(LD_.*|DYLD_.*|BASH_ENV|ENV|PATH|PATHEXT|COMSPEC|PSMODULEPATH|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|BASH_FUNC_.*|PERL5OPT|PYTHONSTARTUP|NODE_OPTIONS|GIT_.*)$`)
+var forbidden = regexp.MustCompile(`(?i)^(LD_.*|DYLD_.*|BASH_ENV|ENV|PATH|PATHEXT|COMSPEC|PSMODULEPATH|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|BASH_FUNC_.*|PERL5OPT|PYTHONSTARTUP|NODE_OPTIONS|GIT_.*|COR_.*|CORECLR_.*|COMPLUS_.*|DOTNET_.*|PSEXECUTIONPOLICYPREFERENCE)$`)
 
 // check refuses what is not a well-formed request or what the local policy does not allow.
 func check(r Request, p Policy) error {
@@ -142,13 +142,15 @@ func Run(ctx context.Context, r Request, p Policy) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, &NoShell{r.Shell}
 	}
+	j := attach(cmd)
+	defer j.release()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var waitErr error
 	select {
 	case waitErr = <-done:
 	case <-run.Done():
-		killTree(cmd)
+		killTree(cmd, j)
 		waitErr = <-done
 	}
 	res := Result{Stdout: out.String(), Stderr: errOut.String(), Cut: out.cut || errOut.cut, Ms: time.Since(started).Milliseconds()}
@@ -225,6 +227,9 @@ var secrets = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}`),
 	regexp.MustCompile(`(?i)((?:password|passwd|pwd|token|secret|api[_-]?key)\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)`),
 	regexp.MustCompile(`[A-Za-z0-9_\-+/]{32,}={0,2}`),
+	regexp.MustCompile(`(?i)((?:-password|-string)\s+)('[^']*'|"[^"]*"|[^\s()]+)`),
+	regexp.MustCompile(`(?i)(convertto-securestring\s+)('[^']*'|"[^"]*"|[^\s()-][^\s()]*)`),
+	regexp.MustCompile(`(?i)(net(?:\.exe)?\s+use\s+\S+\s+)([^\s/]\S*)`),
 }
 
 // Mask hides what looks like a secret before a command is printed or logged (Б21): the log of the machine is read by
@@ -232,5 +237,8 @@ var secrets = []*regexp.Regexp{
 func Mask(s string) string {
 	s = secrets[0].ReplaceAllString(s, "${1}***")
 	s = secrets[1].ReplaceAllString(s, "${1}***")
+	s = secrets[3].ReplaceAllString(s, "${1}***")
+	s = secrets[4].ReplaceAllString(s, "${1}***")
+	s = secrets[5].ReplaceAllString(s, "${1}***")
 	return secrets[2].ReplaceAllString(s, "***")
 }

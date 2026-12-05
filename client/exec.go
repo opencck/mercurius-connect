@@ -97,7 +97,7 @@ func describe(r shell.Request) string {
 	if r.Cwd != nil {
 		fmt.Fprintf(&b, " in %s", *r.Cwd)
 	}
-	fmt.Fprintf(&b, ": %s", shell.Mask(r.Command))
+	fmt.Fprintf(&b, ": %s", visible(shell.Mask(r.Command)))
 	if len(r.Env) > 0 {
 		names := make([]string, 0, len(r.Env))
 		for n := range r.Env {
@@ -110,6 +110,17 @@ func describe(r shell.Request) string {
 		fmt.Fprintf(&b, " [stdin %d bytes]", len(*r.Stdin))
 	}
 	return b.String()
+}
+
+// visible shows control characters as marks: a carriage return or an escape in a command cannot overwrite the line
+// the person at the machine reads.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return '·'
+		}
+		return r
+	}, s)
 }
 
 func outcome(r shell.Result) string {

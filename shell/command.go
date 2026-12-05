@@ -39,7 +39,7 @@ func command(s, text string) (*exec.Cmd, error) {
 	}
 	switch s {
 	case "powershell":
-		return exec.Command(path, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded(text)), nil
+		return exec.Command(path, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded(utf8Prefix+text)), nil
 	case "cmd":
 		c := exec.Command(path)
 		cmdLine(c, path, text)

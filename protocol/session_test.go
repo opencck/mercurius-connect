@@ -401,3 +401,30 @@ func TestCancelStopsTheHandler(t *testing.T) {
 		t.Fatal("the handler did not see $/cancel")
 	}
 }
+
+// A $/cancel read right after its request finds the request already known: the serving goroutine may not have
+// started yet, so the registration cannot wait for it.
+func TestCancelRightAfterTheRequestIsNotLost(t *testing.T) {
+	stopped := make(chan struct{})
+	block := func(ctx context.Context, s *Session, method string, params json.RawMessage) (any, error) {
+		select {
+		case <-ctx.Done():
+			close(stopped)
+		case <-time.After(5 * time.Second):
+		}
+		return nil, nil
+	}
+	ca, _ := memPair()
+	s := NewSession(ca, testPolicy(), block)
+	if err := s.onText([]byte(`{"jsonrpc":"2.0","id":7,"method":"slow","params":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.onText([]byte(`{"jsonrpc":"2.0","method":"$/cancel","params":{"id":7}}`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the early $/cancel was lost")
+	}
+}
