@@ -27,6 +27,16 @@ mercurius-connect forget    # delete this machine's key
 mercurius-connect version
 ```
 
+The agent runs commands here in bash, CMD or PowerShell. Every command is printed before it runs and when it ends,
+and written to `actions.log` next to the key. To limit it, put `policy.json` there:
+
+```
+{"shells": ["powershell"], "cwd": ["C:\Work"]}
+```
+
+`shells` — the shells allowed; `cwd` — the folders a command may start in. `cwd` limits only the starting folder:
+a command still reads whatever your user may. No file — every shell of this machine and any folder.
+
 Press Ctrl+C to disconnect. The key and settings live in your user's settings folder (`mercurius-connect/`),
 readable by you only. A proxy is taken from `HTTPS_PROXY` or `--proxy`.
 

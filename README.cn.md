@@ -25,6 +25,16 @@ mercurius-connect forget    # 删除这台机器的密钥
 mercurius-connect version
 ```
 
+代理会在这里运行 bash、CMD 或 PowerShell 命令。每条命令在运行前和结束时都会打印出来，并写入密钥旁边的
+`actions.log`。如需限制，请在那里放置 `policy.json`：
+
+```
+{"shells": ["powershell"], "cwd": ["C:\Work"]}
+```
+
+`shells` — 允许的 shell；`cwd` — 命令可以开始的文件夹。`cwd` 只限制起始文件夹：命令仍然可以读取你的用户能读取的
+任何内容。没有该文件 — 允许本机所有 shell 和任意文件夹。
+
 按 Ctrl+C 断开。密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取。代理取自 `HTTPS_PROXY` 或 `--proxy`。
 
 ## 构建

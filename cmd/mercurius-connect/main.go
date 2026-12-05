@@ -17,10 +17,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/opencck/mercurius-connect/client"
 	"github.com/opencck/mercurius-connect/device"
+	"github.com/opencck/mercurius-connect/shell"
 )
 
 // version is set at release: -ldflags "-X main.version=v1.2.3".
@@ -126,14 +129,51 @@ func newKey(dir string) (*device.Key, error) {
 	return k, k.Save(filepath.Join(dir, "device.key"))
 }
 
-func connect(ctx context.Context, s settings, k *device.Key, code, proxy string, log *slog.Logger) error {
+// executor is what this machine lets the agent run, by policy.json in the folder of the client: every command is
+// printed and written to actions.log there, for the user of the machine.
+func executor(dir string) (*client.Exec, error) {
+	p, err := shell.LoadPolicy(dir)
+	if err != nil {
+		return nil, err
+	}
+	logPath := filepath.Join(dir, "actions.log")
+	return client.NewExec(p, func(e client.Event) {
+		mark := "→"
+		if e.Done {
+			mark = "←"
+		}
+		line := fmt.Sprintf("%s %s %s", time.Now().Format(time.DateTime), mark, e.Line)
+		fmt.Println(line)
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = fmt.Fprintln(f, line)
+			_ = f.Close()
+		}
+	}), nil
+}
+
+// allowed says, before the connection, what this machine lets the agent do.
+func allowed(dir string, ex *client.Exec) string {
+	caps := ex.Capabilities()
+	shells := "none"
+	if len(caps) > 0 {
+		shells = strings.Join(caps, ", ")
+	}
+	folders := "any (only the starting folder; commands read whatever this user may)"
+	if len(ex.Policy.Cwd) > 0 {
+		folders = strings.Join(ex.Policy.Cwd, ", ") + " (only the starting folder; commands read whatever this user may)"
+	}
+	return fmt.Sprintf("Commands: %s\nStarting folders: %s\nPolicy: %s\nLog of actions: %s",
+		shells, folders, filepath.Join(dir, "policy.json"), filepath.Join(dir, "actions.log"))
+}
+
+func connect(ctx context.Context, dir string, s settings, k *device.Key, code, proxy string, ex *client.Exec, log *slog.Logger) error {
 	cfg := client.Config{Server: s.Server, ServerKey: s.ServerKey, Key: k, Proxy: proxy,
-		Hello: device.Hello{Role: "machine", Client: "mercurius-connect/" + version, Info: info(), Capabilities: []string{}, Enroll: code},
+		Hello: device.Hello{Role: "machine", Client: "mercurius-connect/" + version, Info: info(), Capabilities: ex.Capabilities(), Enroll: code},
 		OnReady: func(r device.Ready) {
 			fmt.Println(readyLine(s.Server, r))
 		}}
-	fmt.Printf("This machine's key: %s\n", k.Fingerprint())
-	return client.Run(ctx, cfg, client.Handler(), log)
+	fmt.Printf("This machine's key: %s\n%s\n", k.Fingerprint(), allowed(dir, ex))
+	return client.Run(ctx, cfg, client.Handler(ex), log)
 }
 
 // readyLine is what the person sees after each successful handshake: a machine of a participant waits on the line
@@ -165,7 +205,11 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		if !f.yes && !client.Confirm(os.Stdin, os.Stdout, f.server, f.serverKey, nil) {
+		ex, err := executor(dir)
+		if err != nil {
+			fail(err)
+		}
+		if !f.yes && !client.Confirm(os.Stdin, os.Stdout, f.server, f.serverKey, ex.Capabilities()) {
 			fmt.Println("Not connected.")
 			return
 		}
@@ -177,7 +221,7 @@ func main() {
 		if err := saveSettings(dir, s); err != nil {
 			fail(err)
 		}
-		if err := connect(ctx, s, k, f.code, f.proxy, log); err != nil {
+		if err := connect(ctx, dir, s, k, f.code, f.proxy, ex, log); err != nil {
 			fail(err)
 		}
 	case "run":
@@ -192,7 +236,11 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		if err := connect(ctx, s, k, "", *proxy, log); err != nil {
+		ex, err := executor(dir)
+		if err != nil {
+			fail(err)
+		}
+		if err := connect(ctx, dir, s, k, "", *proxy, ex, log); err != nil {
 			fail(err)
 		}
 	case "forget":

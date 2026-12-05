@@ -158,7 +158,7 @@ func TestRunAgainstTestServer(t *testing.T) {
 		cfg.backoff = func(int) time.Duration { return 10 * time.Millisecond }
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
-		go func() { done <- Run(ctx, cfg, Handler(), quiet()) }()
+		go func() { done <- Run(ctx, cfg, Handler(nil), quiet()) }()
 		deadline := time.Now().Add(5 * time.Second)
 		for s.connections.Load() < 2 && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
@@ -185,7 +185,7 @@ func TestRunAgainstTestServer(t *testing.T) {
 		cfg.backoff = func(int) time.Duration { return 10 * time.Millisecond }
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		err := Run(ctx, cfg, Handler(), quiet())
+		err := Run(ctx, cfg, Handler(nil), quiet())
 		var d *device.Denied
 		if !errors.As(err, &d) || d.Code != "revoked" {
 			t.Fatalf("want denied, got %v", err)
@@ -201,7 +201,7 @@ func TestRunAgainstTestServer(t *testing.T) {
 		cfg := testConfig(t, url, serverKey)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := Run(ctx, cfg, Handler(), quiet()); !errors.Is(err, device.ErrVersion) {
+		if err := Run(ctx, cfg, Handler(nil), quiet()); !errors.Is(err, device.ErrVersion) {
 			t.Fatalf("want ErrVersion, got %v", err)
 		}
 	})
@@ -213,7 +213,7 @@ func TestRunAgainstTestServer(t *testing.T) {
 		cfg := testConfig(t, url, serverKey)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := Run(ctx, cfg, Handler(), quiet()); !errors.Is(err, device.ErrServerKey) {
+		if err := Run(ctx, cfg, Handler(nil), quiet()); !errors.Is(err, device.ErrServerKey) {
 			t.Fatalf("want ErrServerKey, got %v", err)
 		}
 	})

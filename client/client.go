@@ -80,12 +80,17 @@ func Endpoint(server string) (string, error) {
 	return u.String(), nil
 }
 
-// Handler is the closed list of methods this client serves. Anything else is "method not found".
-func Handler() protocol.Handler {
+// Handler is the closed list of methods this client serves (Б8). Anything else is "method not found"; exec is there
+// only when the client runs commands (ex not nil).
+func Handler(ex *Exec) protocol.Handler {
 	return func(ctx context.Context, s *protocol.Session, method string, params json.RawMessage) (any, error) {
 		switch method {
 		case "ping":
 			return map[string]bool{"pong": true}, nil
+		case "exec":
+			if ex != nil {
+				return ex.run(ctx, params)
+			}
 		}
 		return nil, protocol.ErrMethodNotFound
 	}

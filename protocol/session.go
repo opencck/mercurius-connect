@@ -25,6 +25,7 @@ const (
 	CodeParse          = -32700
 	CodeInvalid        = -32600
 	CodeMethodNotFound = -32601
+	CodeInvalidParams  = -32602
 	CodeServerError    = -32000
 	CodeBusy           = -32005
 )
