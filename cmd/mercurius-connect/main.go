@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"os/user"
@@ -21,8 +22,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/opencck/mercurius-connect/autostart"
 	"github.com/opencck/mercurius-connect/client"
 	"github.com/opencck/mercurius-connect/device"
+	"github.com/opencck/mercurius-connect/release"
 	"github.com/opencck/mercurius-connect/screen"
 	"github.com/opencck/mercurius-connect/shell"
 )
@@ -38,7 +41,13 @@ const usage = `mercurius-connect connects this machine to your Mercurius agent.
       connect again with the saved server and key
   mercurius-connect forget
       delete the key of this machine; the agent can no longer use it
+  mercurius-connect update [--force] [--proxy URL]
+      install the version the agent named (SHA-256 checked; older only with --force)
+  mercurius-connect autostart on [--screen] [--proxy URL] | off | status
+      start this client when you log in (off by default; only you can turn it on)
   mercurius-connect version
+
+Add --screen to join or run to let the agent see the screen and use the mouse and keyboard.
 `
 
 type settings struct {
@@ -173,6 +182,10 @@ func connect(ctx context.Context, dir string, s settings, k *device.Key, code, p
 		Hello: device.Hello{Role: "machine", Client: "mercurius-connect/" + version, Info: info(), Capabilities: ex.Capabilities(), Enroll: code},
 		OnReady: func(r device.Ready) {
 			fmt.Println(readyLine(s.Server, r))
+			if exe, err := os.Executable(); err == nil {
+				release.Cleanup(exe) // this version works: what an update on Windows moved aside may go
+			}
+			offer(dir, r)
 		}}
 	fmt.Printf("This machine's key: %s\n%s\n", k.Fingerprint(), allowed(dir, ex))
 	return client.Run(ctx, cfg, client.Handler(ex), log)
@@ -185,6 +198,20 @@ func readyLine(server string, r device.Ready) string {
 		return fmt.Sprintf("Connected to %s as %q; waiting for the owner's approval. Ctrl+C disconnects.", server, r.Name)
 	}
 	return fmt.Sprintf("Connected to %s as %q. Ctrl+C disconnects.", server, r.Name)
+}
+
+// offer keeps the release the agent named and says when it is newer than this client; nothing is installed by itself.
+func offer(dir string, r device.Ready) {
+	if r.Release == nil {
+		return
+	}
+	o := release.Offer{Version: r.Release.Version, Sha256: r.Release.Sha256}
+	if !o.Valid() || release.Save(dir, o) != nil {
+		return
+	}
+	if release.Newer(o.Version, version) {
+		fmt.Printf("Version %s of this client is available (you run %s): mercurius-connect update\n", o.Version, version)
+	}
 }
 
 func main() {
@@ -250,6 +277,29 @@ func main() {
 		if err := connect(ctx, dir, s, k, "", *proxy, ex, log); err != nil {
 			fail(err)
 		}
+	case "update":
+		fs := flag.NewFlagSet("update", flag.ExitOnError)
+		force := fs.Bool("force", false, "install even an older version")
+		proxy := fs.String("proxy", "", "proxy for the download")
+		_ = fs.Parse(os.Args[2:])
+		o, err := release.Load(dir)
+		if err != nil {
+			fail(err)
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			fail(err)
+		}
+		hc, err := client.HTTPClient(*proxy)
+		if err != nil {
+			fail(err)
+		}
+		if err := release.Update(ctx, hc, exe, version, o, *force, func(s string) { fmt.Println(s) }); err != nil {
+			fail(err)
+		}
+		fmt.Printf("Installed %s. Start the client again (or restart the autostart service).\n", o.Version)
+	case "autostart":
+		autostartCommand(os.Args[2:])
 	case "forget":
 		if err := os.Remove(filepath.Join(dir, "device.key")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			fail(err)
@@ -259,6 +309,59 @@ func main() {
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
+	}
+}
+
+// autostartCommand turns the start at login on or off, or says its state; only this local command does it.
+func autostartCommand(args []string) {
+	if len(args) == 0 {
+		fail(errors.New("autostart on [--screen] [--proxy URL] | off | status"))
+	}
+	switch args[0] {
+	case "on":
+		fs := flag.NewFlagSet("autostart on", flag.ExitOnError)
+		screenOn := fs.Bool("screen", false, "share the screen at each login")
+		proxy := fs.String("proxy", "", "proxy for the connection")
+		_ = fs.Parse(args[1:])
+		exe, err := os.Executable()
+		if err != nil {
+			fail(err)
+		}
+		run := []string{"run"}
+		if *screenOn {
+			run = append(run, "--screen")
+		}
+		if *proxy != "" {
+			if u, err := url.Parse(*proxy); err == nil && u.User != nil {
+				fmt.Println("Warning: the proxy password goes into the start command of the system (other programs of this user can read it). Prefer HTTPS_PROXY in the environment of your session.")
+			}
+			run = append(run, "--proxy", *proxy)
+		}
+		where, err := autostart.Enable(exe, run)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println("The client starts at each login of this user:", where)
+		if *screenOn {
+			fmt.Println("The SCREEN is shared at each login: the agent may see it and use the mouse and keyboard. Turn it off with: mercurius-connect autostart off")
+		}
+	case "off":
+		if err := autostart.Disable(); err != nil {
+			fail(err)
+		}
+		fmt.Println("The client no longer starts at login.")
+	case "status":
+		on, cmd := autostart.Status()
+		if !on {
+			fmt.Println("Autostart is off.")
+			return
+		}
+		fmt.Println("Autostart is on:", cmd)
+		if strings.Contains(cmd, "--screen") {
+			fmt.Println("The screen is shared at each login.")
+		}
+	default:
+		fail(errors.New("autostart on [--screen] [--proxy URL] | off | status"))
 	}
 }
 

@@ -46,6 +46,27 @@ never shared.
 Press Ctrl+C to disconnect. The key and settings live in your user's settings folder (`mercurius-connect/`),
 readable by you only. A proxy is taken from `HTTPS_PROXY` or `--proxy`.
 
+## Keep it running, update, remove
+
+```
+mercurius-connect autostart on [--screen]   # start at each login of your user (off by default)
+mercurius-connect autostart status
+mercurius-connect autostart off
+mercurius-connect update                    # install the version your agent names
+```
+
+Autostart is a systemd user service on Linux, a launchd agent on macOS and the Run key of your user on Windows; only
+this command turns it on, never the agent. `update` downloads the binary of this system from the releases of
+`opencck/mercurius-connect`, checks its SHA-256 against the one your agent names (and the build attestation when
+`gh` is installed), and only then replaces the file; an older version needs `--force`. Nothing updates by itself.
+
+To remove: `mercurius-connect autostart off`, `mercurius-connect forget`, then delete the program and its settings
+folder (`mercurius-connect/` in your user's settings folder).
+
+The binaries are not signed yet. Windows SmartScreen may say the program is from an unknown publisher: check the
+SHA-256 (the agent's command does it) and choose "More info" → "Run anyway". On macOS, if Gatekeeper refuses it,
+run `xattr -d com.apple.quarantine mercurius-connect` after checking the sum.
+
 ## Build
 
 Go 1.24 or newer, no C compiler:

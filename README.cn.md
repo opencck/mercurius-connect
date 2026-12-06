@@ -39,6 +39,21 @@ mercurius-connect version
 
 按 Ctrl+C 断开。密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取。代理取自 `HTTPS_PROXY` 或 `--proxy`。
 
+## 保持运行、更新、移除
+
+```
+mercurius-connect autostart on [--screen]   # 每次你的用户登录时启动（默认关闭）
+mercurius-connect autostart status
+mercurius-connect autostart off
+mercurius-connect update                    # 安装代理指定的版本
+```
+
+自动启动在 Linux 上是 systemd 用户服务，在 macOS 上是 launchd 代理，在 Windows 上是当前用户的 Run 键；只有这条命令能开启它，代理永远不能。`update` 从 `opencck/mercurius-connect` 的发布中下载本系统的二进制文件，用代理指定的 SHA-256 校验（安装了 `gh` 时还会校验构建证明），之后才替换文件；安装更旧的版本需要 `--force`。不会自动更新。
+
+移除：`mercurius-connect autostart off`、`mercurius-connect forget`，然后删除程序及其设置目录（用户设置目录中的 `mercurius-connect/`）。
+
+二进制文件目前尚未签名。Windows SmartScreen 可能提示发布者未知：请核对 SHA-256（代理发来的命令会做这件事），然后选择“更多信息”→“仍要运行”。在 macOS 上，如果 Gatekeeper 拒绝运行，请在核对校验和后执行 `xattr -d com.apple.quarantine mercurius-connect`。
+
 ## 构建
 
 需要 Go 1.24 或更新版本，无需 C 编译器：

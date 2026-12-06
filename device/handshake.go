@@ -82,6 +82,14 @@ type Ready struct {
 	Name   string `json:"name"`
 	// Status is "pending" while the device waits for the owner of the agent to allow it; empty or "active" otherwise.
 	Status string `json:"status,omitempty"`
+	// Release the agent expects this machine to run: its version and the SHA-256 of the binary of this system.
+	Release *ReleaseOffer `json:"release,omitempty"`
+}
+
+// ReleaseOffer is the version of the client the agent names and the hash of its binary.
+type ReleaseOffer struct {
+	Version string `json:"version"`
+	Sha256  string `json:"sha256"`
 }
 
 // Denied ends a handshake that did not; it is also the error ClientHandshake returns for it.

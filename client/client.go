@@ -161,6 +161,9 @@ func Run(ctx context.Context, cfg Config, h protocol.Handler, log *slog.Logger) 
 	}
 }
 
+// HTTPClient is the client of the connection, also for downloading an update through the same proxy.
+func HTTPClient(proxy string) (*http.Client, error) { return httpClient(proxy) }
+
 func httpClient(proxy string) (*http.Client, error) {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	if proxy != "" {
