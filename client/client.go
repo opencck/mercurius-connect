@@ -107,6 +107,14 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.netDial(ctx, s, params)
 			}
+		case "screen.shot":
+			if ex != nil {
+				return ex.screenShot(ctx, s, params)
+			}
+		case "screen.act":
+			if ex != nil {
+				return ex.screenAct(params)
+			}
 		}
 		return nil, protocol.ErrMethodNotFound
 	}

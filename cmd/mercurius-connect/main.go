@@ -23,6 +23,7 @@ import (
 
 	"github.com/opencck/mercurius-connect/client"
 	"github.com/opencck/mercurius-connect/device"
+	"github.com/opencck/mercurius-connect/screen"
 	"github.com/opencck/mercurius-connect/shell"
 )
 
@@ -74,7 +75,7 @@ func loadSettings(dir string) (settings, error) {
 
 type joinFlags struct {
 	server, serverKey, code, proxy string
-	yes                            bool
+	yes, screen                    bool
 }
 
 var fingerprintForm = regexp.MustCompile(`^SHA256:[0-9a-f]{64}$`)
@@ -88,6 +89,7 @@ func parseJoin(args []string) (joinFlags, error) {
 	fs.StringVar(&f.code, "code", "", "one-time connect code")
 	fs.StringVar(&f.proxy, "proxy", "", "proxy for the connection")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask before connecting")
+	fs.BoolVar(&f.screen, "screen", false, "let the agent see the screen and use the mouse and keyboard")
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
@@ -209,10 +211,12 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
+		shareScreen(ex, f.screen)
 		if !f.yes && !client.Confirm(os.Stdin, os.Stdout, f.server, f.serverKey, ex.Capabilities()) {
 			fmt.Println("Not connected.")
 			return
 		}
+		ex.WatchStop(os.Stdin)
 		k, err := newKey(dir)
 		if err != nil {
 			fail(err)
@@ -227,6 +231,7 @@ func main() {
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
 		proxy := fs.String("proxy", "", "proxy for the connection")
+		screenFlag := fs.Bool("screen", false, "let the agent see the screen and use the mouse and keyboard")
 		_ = fs.Parse(os.Args[2:])
 		s, err := loadSettings(dir)
 		if err != nil {
@@ -240,6 +245,8 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
+		shareScreen(ex, *screenFlag)
+		ex.WatchStop(os.Stdin)
 		if err := connect(ctx, dir, s, k, "", *proxy, ex, log); err != nil {
 			fail(err)
 		}
@@ -253,6 +260,20 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+}
+
+// shareScreen opens the display for --screen; a system without one says why and goes on without it.
+func shareScreen(ex *client.Exec, on bool) {
+	if !on {
+		return
+	}
+	d, err := screen.Open()
+	if err != nil {
+		fmt.Println("The screen is not shared:", err)
+		return
+	}
+	ex.EnableScreen(d)
+	fmt.Println("The screen is shared: the agent may see it and use the mouse and keyboard; every action is printed here. Type stop and Enter to end the sharing.")
 }
 
 func fail(err error) {

@@ -39,6 +39,10 @@ agent may list, read and write (by default your home folder); `network` — the 
 connect to through this machine (a name, an address or a network like `10.0.0.0/8`, a port or `*`; by default none). `cwd` limits only the starting folder:
 a command still reads whatever your user may. No file — every shell of this machine and any folder.
 
+With `--screen` (on `join` or `run`) the agent may also see the screen and use the mouse and keyboard (Windows and
+Linux X11): every action is printed, and typing `stop` and Enter ends the sharing. Without the flag the screen is
+never shared.
+
 Press Ctrl+C to disconnect. The key and settings live in your user's settings folder (`mercurius-connect/`),
 readable by you only. A proxy is taken from `HTTPS_PROXY` or `--proxy`.
 

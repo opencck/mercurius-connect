@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/opencck/mercurius-connect/protocol"
 	"github.com/opencck/mercurius-connect/network"
+	"github.com/opencck/mercurius-connect/protocol"
 	"github.com/opencck/mercurius-connect/shell"
 )
 
@@ -45,6 +45,8 @@ type Exec struct {
 	conns    chan struct{}
 	rules    network.Rules
 	rulesErr error
+	// the screen, when the client started with --screen
+	screen *screenState
 }
 
 // NewExec — tell may be nil.
@@ -65,6 +67,9 @@ func (e *Exec) Capabilities() []string {
 	out = append(out, "files")
 	if len(e.rules) > 0 {
 		out = append(out, "net")
+	}
+	if e.screen != nil && !e.screen.off.Load() {
+		out = append(out, "screen")
 	}
 	return out
 }

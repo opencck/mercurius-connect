@@ -42,6 +42,10 @@ func TestReadSendsTheFileAndItsSum(t *testing.T) {
 	if _, _, err := Read(context.Background(), p, path, 10, &out); !errors.As(err, &refused) {
 		t.Fatalf("a file over the limit was read: %v", err)
 	}
+	out.Reset()
+	if size, _, err := Read(context.Background(), p, path, 0, &out); err != nil || size != int64(len(data)) {
+		t.Fatalf("no limit (0) refused the file: %d %v", size, err)
+	}
 }
 
 func TestWriteKeepsNothingHalfDone(t *testing.T) {

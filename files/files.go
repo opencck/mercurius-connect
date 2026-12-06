@@ -137,7 +137,7 @@ type Outgoing struct {
 }
 
 // Open checks a file and hashes it before anything is sent: the answer to the server carries its size and sum, the
-// bytes follow. A file bigger than max is refused before reading.
+// bytes follow. max > 0 refuses a bigger file before reading; 0 — no limit.
 func Open(ctx context.Context, p shell.Policy, path string, max int64) (*Outgoing, error) {
 	real, err := existing(p, path)
 	if err != nil {
@@ -152,13 +152,17 @@ func Open(ctx context.Context, p shell.Policy, path string, max int64) (*Outgoin
 		_ = f.Close()
 		return nil, refused("not a regular file")
 	}
-	if st.Size() > max {
+	if max > 0 && st.Size() > max {
 		_ = f.Close()
 		return nil, refused("the file is bigger than allowed")
 	}
 	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(contextReader{ctx, f}, max+1))
-	if err != nil || n > max {
+	var from io.Reader = contextReader{ctx, f}
+	if max > 0 {
+		from = io.LimitReader(from, max+1)
+	}
+	n, err := io.Copy(h, from)
+	if err != nil || (max > 0 && n > max) {
 		_ = f.Close()
 		return nil, refused("the file cannot be read or grew over the limit")
 	}
