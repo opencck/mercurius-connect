@@ -24,6 +24,8 @@ type Policy struct {
 	Cwd []string `json:"cwd,omitempty"`
 	// Files — folders whose files the agent may list, read and write; empty — the home folder of the user.
 	Files []string `json:"files,omitempty"`
+	// Network — directions host:port the agent may connect to through this machine; empty — none.
+	Network []string `json:"network,omitempty"`
 }
 
 // LoadPolicy reads policy.json from the folder of the client; no file — the default policy.

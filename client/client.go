@@ -103,6 +103,10 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.fileWrite(ctx, s, params)
 			}
+		case "net.dial":
+			if ex != nil {
+				return ex.netDial(ctx, s, params)
+			}
 		}
 		return nil, protocol.ErrMethodNotFound
 	}

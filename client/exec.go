@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/opencck/mercurius-connect/protocol"
+	"github.com/opencck/mercurius-connect/network"
 	"github.com/opencck/mercurius-connect/shell"
 )
 
@@ -40,6 +41,10 @@ type Exec struct {
 	slots  chan struct{}
 	// transfers of files at once
 	transfers chan struct{}
+	// connections through the network of the machine at once, and the directions allowed
+	conns    chan struct{}
+	rules    network.Rules
+	rulesErr error
 }
 
 // NewExec — tell may be nil.
@@ -47,7 +52,8 @@ func NewExec(p shell.Policy, tell func(Event)) *Exec {
 	if tell == nil {
 		tell = func(Event) {}
 	}
-	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers)}
+	rules, err := network.Parse(p.Network)
+	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers), conns: make(chan struct{}, MaxConns), rules: rules, rulesErr: err}
 }
 
 // Capabilities are what the client says in hello: exec:<shell> for every shell it would run.
@@ -56,7 +62,11 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	return append(out, "files")
+	out = append(out, "files")
+	if len(e.rules) > 0 {
+		out = append(out, "net")
+	}
+	return out
 }
 
 func (e *Exec) run(ctx context.Context, params json.RawMessage) (any, error) {
