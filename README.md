@@ -67,6 +67,21 @@ The binaries are not signed yet. Windows SmartScreen may say the program is from
 SHA-256 (the agent's command does it) and choose "More info" → "Run anyway". On macOS, if Gatekeeper refuses it,
 run `xattr -d com.apple.quarantine mercurius-connect` after checking the sum.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org) (applied for; until then the binaries are not signed).
+
+- Committers and reviewers: [owners of opencck](https://github.com/orgs/opencck/people?query=role%3Aowner)
+- Approvers: [owners of opencck](https://github.com/orgs/opencck/people?query=role%3Aowner)
+
+Only binaries built by the release workflow of this repository from a tag are signed, and each release is approved
+by an approver.
+
+Privacy policy: this program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it. It connects only to the agent you name with
+`--server`, and downloads an update from the releases of this repository only when you run `update`.
+
 ## Build
 
 Go 1.24 or newer, no C compiler:

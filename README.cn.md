@@ -54,6 +54,18 @@ mercurius-connect update                    # 安装代理指定的版本
 
 二进制文件目前尚未签名。Windows SmartScreen 可能提示发布者未知：请核对 SHA-256（代理发来的命令会做这件事），然后选择“更多信息”→“仍要运行”。在 macOS 上，如果 Gatekeeper 拒绝运行，请在核对校验和后执行 `xattr -d com.apple.quarantine mercurius-connect`。
 
+## Code signing policy（代码签名政策）
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org) — 由 SignPath.io 免费提供代码签名，证书由 SignPath Foundation 颁发（已申请；获批前二进制文件未签名）。
+
+- Committers and reviewers: [owners of opencck](https://github.com/orgs/opencck/people?query=role%3Aowner)
+- Approvers: [owners of opencck](https://github.com/orgs/opencck/people?query=role%3Aowner)
+
+只有本仓库发布工作流按标签构建的二进制文件才会被签名，每次发布都需批准者确认。
+
+隐私政策：除非用户或安装、运行本程序的人明确要求，本程序不会向其他网络系统传输任何信息。它只连接你通过 `--server` 指定的代理，并且只在你运行 `update` 时从本仓库的发布中下载更新。
+
 ## 构建
 
 需要 Go 1.24 或更新版本，无需 C 编译器：

@@ -69,6 +69,22 @@ mercurius-connect update                    # поставить версию, �
 агента это делает) и выберите «Подробнее» → «Выполнить в любом случае». В macOS, если Gatekeeper не пускает, после
 сверки суммы выполните `xattr -d com.apple.quarantine mercurius-connect`.
 
+## Code signing policy (политика подписи кода)
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org) — бесплатная подпись кода от SignPath.io, сертификат SignPath Foundation
+(заявка подана; до одобрения бинарники не подписаны).
+
+- Committers and reviewers: [owners of opencck](https://github.com/orgs/opencck/people?query=role%3Aowner)
+- Approvers: [owners of opencck](https://github.com/orgs/opencck/people?query=role%3Aowner)
+
+Подписываются только бинарники, собранные workflow выпуска этого репозитория по тегу; каждый выпуск подтверждает
+утверждающий.
+
+Политика конфиденциальности: программа не передаёт никаких сведений другим системам в сети, если об этом прямо не
+попросил пользователь или тот, кто её установил или запустил. Она соединяется только с агентом, которого вы назвали в
+`--server`, и скачивает обновление из выпусков этого репозитория только по команде `update`.
+
 ## Сборка
 
 Go 1.24 и новее, без компилятора C:
