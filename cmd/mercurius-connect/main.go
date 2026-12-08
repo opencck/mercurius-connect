@@ -191,7 +191,7 @@ func connect(ctx context.Context, dir string, s settings, k *device.Key, code, p
 	return client.Run(ctx, cfg, client.Handler(ex), log)
 }
 
-// readyLine is what the person sees after each successful handshake: a machine of a participant waits on the line
+// readyLine is what the person sees after each successful handshake: a machine of a member waits on the line
 // until the owner of the agent allows it, and the agent does not use it before that.
 func readyLine(server string, r device.Ready) string {
 	if r.Status == "pending" {
