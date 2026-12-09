@@ -1,5 +1,5 @@
-// Package shell runs one command of the agent in bash, CMD or PowerShell: under the local policy of the machine, with
-// a timeout that ends the whole process tree, the output kept as its beginning and its end.
+// Package shell runs one command of the agent in bash, CMD or PowerShell: under the client local policy of the machine,
+// with a timeout that ends the whole process tree, the output kept as its beginning and its end.
 //
 // spec: brief/connections.md#команды-на-машине
 // ref: references/hermes-agent/tools/browser_use_cli.py@e96221fa:L590-L601 (_kill_cli_process_group) — the tree is
@@ -57,7 +57,7 @@ type Result struct {
 	Ms       int64  `json:"ms"`
 }
 
-// Refused is a request the machine does not run: the local policy or a bad request. The server shows its reason.
+// Refused is a request the machine does not run: the client local policy or a bad request. The server shows its reason.
 type Refused struct{ Reason string }
 
 func (r *Refused) Error() string { return "refused: " + r.Reason }
@@ -72,7 +72,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 // forbidden names make a read run code: the loader, the start of shells, where programs are found (Б17).
 var forbidden = regexp.MustCompile(`(?i)^(LD_.*|DYLD_.*|BASH_ENV|ENV|PATH|PATHEXT|COMSPEC|PSMODULEPATH|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|BASH_FUNC_.*|PERL5OPT|PYTHONSTARTUP|NODE_OPTIONS|GIT_.*|COR_.*|CORECLR_.*|COMPLUS_.*|DOTNET_.*|PSEXECUTIONPOLICYPREFERENCE)$`)
 
-// check refuses what is not a well-formed request or what the local policy does not allow.
+// check refuses what is not a well-formed request or what the client local policy does not allow.
 func check(r Request, p Policy) error {
 	switch {
 	case r.Shell != "bash" && r.Shell != "cmd" && r.Shell != "powershell":

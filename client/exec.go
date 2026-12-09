@@ -16,7 +16,7 @@ import (
 
 // Errors of the method exec, as the server reads them.
 const (
-	// CodeRefused — the local policy or a bad request; the message is the reason.
+	// CodeRefused — the client local policy or a bad request; the message is the reason.
 	CodeRefused = -32010
 	// CodeBusy — shell.MaxRunning commands already run.
 	CodeBusy = -32011
@@ -32,7 +32,7 @@ type Event struct {
 	Line string
 }
 
-// Exec runs the commands of the agent under the local policy, at most shell.MaxRunning at once, telling each one.
+// Exec runs the commands of the agent under the client local policy, at most shell.MaxRunning at once, telling each one.
 //
 // spec: brief/connections.md#команды-на-машине
 type Exec struct {

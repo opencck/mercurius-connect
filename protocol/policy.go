@@ -2,7 +2,7 @@ package protocol
 
 import "fmt"
 
-// Policy is what the server names in the handshake and both sides then hold to.
+// Policy holds the link params: what the server names in the handshake (the field policy) and both sides then hold to.
 //
 // spec: brief/connections.md#связь-и-разрывы — the server sets the ping interval and the limits
 type Policy struct {

@@ -1,5 +1,5 @@
 // Package files moves files of this machine for the agent: a list of a folder, a file read out, a file written in —
-// only inside the folders the local policy allows, never half-written.
+// only inside the folders the client local policy allows, never half-written.
 //
 // spec: brief/connections.md#файлы-машины
 // ref: references/hermes-agent/tools/file_tools.py@e96221fa:L173-L200 (_is_blocked_device) — the literal path and its

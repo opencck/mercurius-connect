@@ -38,7 +38,7 @@ const writeTimeout = 10 * time.Second
 var (
 	// ErrMethodNotFound is what a handler returns for a method it does not know.
 	ErrMethodNotFound = errors.New("method not found")
-	// ErrStreamsLimit: the connection already holds as many streams as the policy allows.
+	// ErrStreamsLimit: the connection already holds as many streams as the link params allow.
 	ErrStreamsLimit = errors.New("streams limit reached")
 	// ErrStreamExists: the stream number is in use.
 	ErrStreamExists = errors.New("stream number in use")
@@ -124,7 +124,7 @@ func NewSession(c Conn, p Policy, h Handler) *Session {
 	}
 }
 
-// Policy is the policy of the session.
+// Policy returns the link params of the session.
 func (s *Session) Policy() Policy { return s.pol }
 
 // Dropped counts frames for streams that are not open — legal after a reset, so counted, not fatal.

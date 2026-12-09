@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// Policy is what the user of the machine allows: shells and the folders a command may start in. The server does not
-// change it and cannot pass it: the client refuses by itself.
+// Policy is the client local policy, what the user of the machine allows: shells and the folders a command may start
+// in. The server does not change it and cannot pass it: the client refuses by itself.
 //
 // Cwd limits only the folder a command starts in, not what the command reads (Б23): `type C:\Users\…` reads anywhere
 // the user of the client may.

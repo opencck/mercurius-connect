@@ -59,7 +59,7 @@ type Hello struct {
 	Enroll       string   `json:"enroll,omitempty"`
 }
 
-// Challenge is the server's proof of its key and its policy.
+// Challenge is the server's proof of its key and its link params.
 type Challenge struct {
 	Type      string          `json:"type"`
 	Protocol  int             `json:"protocol"`
