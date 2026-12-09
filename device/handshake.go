@@ -22,8 +22,8 @@ const Subprotocol = "mercurius-device.1"
 const MaxHandshakeMessage = 16 << 10
 
 var (
-	// ErrServerKey: the instance holds another key than the one in the connect command.
-	ErrServerKey = errors.New("server key mismatch: this is not the server you were told to connect to")
+	// ErrInstanceKey: the instance holds another key than the one in the connect command.
+	ErrInstanceKey = errors.New("server key mismatch: this is not the server you were told to connect to")
 	// ErrServerSignature: the server did not prove its key.
 	ErrServerSignature = errors.New("server signature does not verify")
 	// ErrVersion: no common protocol version.
@@ -199,7 +199,7 @@ func ClientHandshake(ctx context.Context, c TextConn, k *Key, h Hello, audience,
 	}
 	fp, err := FingerprintOf(ch.Key)
 	if err != nil || fp != serverFingerprint {
-		return Ready{}, protocol.Policy{}, ErrServerKey
+		return Ready{}, protocol.Policy{}, ErrInstanceKey
 	}
 	if !validNonce(ch.Nonce) || !Verify(ch.Key, ServerData(audience, h.Nonce, ch.Nonce, k.Fingerprint()), ch.Signature) {
 		return Ready{}, protocol.Policy{}, ErrServerSignature

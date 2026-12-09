@@ -139,21 +139,21 @@ func startServer(t *testing.T, s *testServer) string {
 	return srv.URL
 }
 
-func testConfig(t *testing.T, url string, serverKey *device.Key) Config {
+func testConfig(t *testing.T, url string, instanceKey *device.Key) Config {
 	k, _ := device.GenerateKey()
-	return Config{Server: url, ServerKey: serverKey.Fingerprint(), Key: k,
+	return Config{Server: url, InstanceKey: instanceKey.Fingerprint(), Key: k,
 		Hello: device.Hello{Role: "machine", Client: "mercurius-connect/test"}}
 }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestRunAgainstTestServer(t *testing.T) {
-	serverKey, _ := device.GenerateKey()
+	instanceKey, _ := device.GenerateKey()
 
 	t.Run("connects, answers ping, comes back after a drop, sends the code once", func(t *testing.T) {
-		s := &testServer{key: serverKey, dropAfter: true, enrolls: make(chan string, 8)}
+		s := &testServer{key: instanceKey, dropAfter: true, enrolls: make(chan string, 8)}
 		url := startServer(t, s)
-		cfg := testConfig(t, url, serverKey)
+		cfg := testConfig(t, url, instanceKey)
 		cfg.Hello.Enroll = "CODE"
 		cfg.backoff = func(int) time.Duration { return 10 * time.Millisecond }
 		ctx, cancel := context.WithCancel(context.Background())
@@ -179,9 +179,9 @@ func TestRunAgainstTestServer(t *testing.T) {
 	})
 
 	t.Run("denied stops without retries", func(t *testing.T) {
-		s := &testServer{key: serverKey, deny: "revoked"}
+		s := &testServer{key: instanceKey, deny: "revoked"}
 		url := startServer(t, s)
-		cfg := testConfig(t, url, serverKey)
+		cfg := testConfig(t, url, instanceKey)
 		cfg.backoff = func(int) time.Duration { return 10 * time.Millisecond }
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -196,9 +196,9 @@ func TestRunAgainstTestServer(t *testing.T) {
 	})
 
 	t.Run("server without the subprotocol", func(t *testing.T) {
-		s := &testServer{key: serverKey, noSubproto: true}
+		s := &testServer{key: instanceKey, noSubproto: true}
 		url := startServer(t, s)
-		cfg := testConfig(t, url, serverKey)
+		cfg := testConfig(t, url, instanceKey)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := Run(ctx, cfg, Handler(nil), quiet()); !errors.Is(err, device.ErrVersion) {
@@ -210,11 +210,11 @@ func TestRunAgainstTestServer(t *testing.T) {
 		other, _ := device.GenerateKey()
 		s := &testServer{key: other}
 		url := startServer(t, s)
-		cfg := testConfig(t, url, serverKey)
+		cfg := testConfig(t, url, instanceKey)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := Run(ctx, cfg, Handler(nil), quiet()); !errors.Is(err, device.ErrServerKey) {
-			t.Fatalf("want ErrServerKey, got %v", err)
+		if err := Run(ctx, cfg, Handler(nil), quiet()); !errors.Is(err, device.ErrInstanceKey) {
+			t.Fatalf("want ErrInstanceKey, got %v", err)
 		}
 	})
 }

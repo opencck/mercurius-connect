@@ -123,10 +123,10 @@ func handshake(t *testing.T, s *fakeServer, serverFP string, timeout time.Durati
 }
 
 func TestClientHandshake(t *testing.T) {
-	serverKey, _ := GenerateKey()
+	instanceKey, _ := GenerateKey()
 	t.Run("ready", func(t *testing.T) {
-		s := &fakeServer{key: serverKey, protocol: 1, gotAuth: make(chan Auth, 1)}
-		r, err := handshake(t, s, serverKey.Fingerprint(), 5*time.Second)
+		s := &fakeServer{key: instanceKey, protocol: 1, gotAuth: make(chan Auth, 1)}
+		r, err := handshake(t, s, instanceKey.Fingerprint(), 5*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,9 +137,9 @@ func TestClientHandshake(t *testing.T) {
 	t.Run("server key mismatch sends no auth", func(t *testing.T) {
 		other, _ := GenerateKey()
 		s := &fakeServer{key: other, protocol: 1, gotAuth: make(chan Auth, 1)}
-		_, err := handshake(t, s, serverKey.Fingerprint(), 2*time.Second)
-		if !errors.Is(err, ErrServerKey) {
-			t.Fatalf("want ErrServerKey, got %v", err)
+		_, err := handshake(t, s, instanceKey.Fingerprint(), 2*time.Second)
+		if !errors.Is(err, ErrInstanceKey) {
+			t.Fatalf("want ErrInstanceKey, got %v", err)
 		}
 		select {
 		case <-s.gotAuth:
@@ -149,36 +149,36 @@ func TestClientHandshake(t *testing.T) {
 	})
 	t.Run("bad server signature", func(t *testing.T) {
 		other, _ := GenerateKey()
-		s := &fakeServer{key: serverKey, signWith: other, protocol: 1}
-		if _, err := handshake(t, s, serverKey.Fingerprint(), 2*time.Second); !errors.Is(err, ErrServerSignature) {
+		s := &fakeServer{key: instanceKey, signWith: other, protocol: 1}
+		if _, err := handshake(t, s, instanceKey.Fingerprint(), 2*time.Second); !errors.Is(err, ErrServerSignature) {
 			t.Fatalf("want ErrServerSignature, got %v", err)
 		}
 	})
 	t.Run("denied", func(t *testing.T) {
-		s := &fakeServer{key: serverKey, protocol: 1, deny: &Denied{Type: "denied", Code: "revoked", Message: "machine revoked"}}
-		_, err := handshake(t, s, serverKey.Fingerprint(), 2*time.Second)
+		s := &fakeServer{key: instanceKey, protocol: 1, deny: &Denied{Type: "denied", Code: "revoked", Message: "machine revoked"}}
+		_, err := handshake(t, s, instanceKey.Fingerprint(), 2*time.Second)
 		var d *Denied
 		if !errors.As(err, &d) || d.Code != "revoked" {
 			t.Fatalf("want Denied revoked, got %v", err)
 		}
 	})
 	t.Run("denied at once", func(t *testing.T) {
-		s := &fakeServer{key: serverKey, denyAtOnce: true, deny: &Denied{Type: "denied", Code: "enroll", Message: "code expired"}}
-		_, err := handshake(t, s, serverKey.Fingerprint(), 2*time.Second)
+		s := &fakeServer{key: instanceKey, denyAtOnce: true, deny: &Denied{Type: "denied", Code: "enroll", Message: "code expired"}}
+		_, err := handshake(t, s, instanceKey.Fingerprint(), 2*time.Second)
 		var d *Denied
 		if !errors.As(err, &d) || d.Code != "enroll" {
 			t.Fatalf("want Denied enroll, got %v", err)
 		}
 	})
 	t.Run("version", func(t *testing.T) {
-		s := &fakeServer{key: serverKey, protocol: 2}
-		if _, err := handshake(t, s, serverKey.Fingerprint(), 2*time.Second); !errors.Is(err, ErrVersion) {
+		s := &fakeServer{key: instanceKey, protocol: 2}
+		if _, err := handshake(t, s, instanceKey.Fingerprint(), 2*time.Second); !errors.Is(err, ErrVersion) {
 			t.Fatalf("want ErrVersion, got %v", err)
 		}
 	})
 	t.Run("oversized challenge", func(t *testing.T) {
-		s := &fakeServer{key: serverKey, protocol: 1, pad: MaxHandshakeMessage}
-		if _, err := handshake(t, s, serverKey.Fingerprint(), 2*time.Second); !errors.Is(err, ErrTooBig) {
+		s := &fakeServer{key: instanceKey, protocol: 1, pad: MaxHandshakeMessage}
+		if _, err := handshake(t, s, instanceKey.Fingerprint(), 2*time.Second); !errors.Is(err, ErrTooBig) {
 			t.Fatalf("want ErrTooBig, got %v", err)
 		}
 	})
@@ -187,7 +187,7 @@ func TestClientHandshake(t *testing.T) {
 		k, _ := GenerateKey()
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 		defer cancel()
-		if _, _, err := ClientHandshake(ctx, client, k, Hello{Role: "machine"}, testAudience, serverKey.Fingerprint()); err == nil {
+		if _, _, err := ClientHandshake(ctx, client, k, Hello{Role: "machine"}, testAudience, instanceKey.Fingerprint()); err == nil {
 			t.Fatal("silence passed")
 		}
 	})
@@ -195,7 +195,7 @@ func TestClientHandshake(t *testing.T) {
 
 // Anything but the handshake before "ready" is refused, not parsed.
 func TestHandshakeRefusesOtherMessages(t *testing.T) {
-	serverKey, _ := GenerateKey()
+	instanceKey, _ := GenerateKey()
 	for name, msg := range map[string]string{
 		"json-rpc instead of challenge": `{"jsonrpc":"2.0","id":1,"method":"exec"}`,
 		"ready without challenge":       `{"type":"ready","device":"d","name":"n"}`,
@@ -211,7 +211,7 @@ func TestHandshakeRefusesOtherMessages(t *testing.T) {
 			k, _ := GenerateKey()
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			if _, _, err := ClientHandshake(ctx, client, k, Hello{Role: "machine"}, testAudience, serverKey.Fingerprint()); err == nil {
+			if _, _, err := ClientHandshake(ctx, client, k, Hello{Role: "machine"}, testAudience, instanceKey.Fingerprint()); err == nil {
 				t.Fatal("accepted")
 			}
 		})

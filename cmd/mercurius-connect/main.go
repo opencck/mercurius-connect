@@ -51,8 +51,8 @@ Add --screen to join or run to let the agent see the screen and use the mouse an
 `
 
 type settings struct {
-	Server    string `json:"server"`
-	ServerKey string `json:"server_key"`
+	Server      string `json:"server"`
+	InstanceKey string `json:"server_key"`
 }
 
 func configDir() (string, error) {
@@ -83,8 +83,8 @@ func loadSettings(dir string) (settings, error) {
 }
 
 type joinFlags struct {
-	server, serverKey, code, proxy string
-	yes, screen                    bool
+	server, instanceKey, code, proxy string
+	yes, screen                      bool
 }
 
 var fingerprintForm = regexp.MustCompile(`^SHA256:[0-9a-f]{64}$`)
@@ -94,7 +94,7 @@ func parseJoin(args []string) (joinFlags, error) {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&f.server, "server", "", "address of the agent")
-	fs.StringVar(&f.serverKey, "server-key", "", "fingerprint of the agent's key")
+	fs.StringVar(&f.instanceKey, "server-key", "", "fingerprint of the agent's key")
 	fs.StringVar(&f.code, "code", "", "one-time connect code")
 	fs.StringVar(&f.proxy, "proxy", "", "proxy for the connection")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask before connecting")
@@ -105,7 +105,7 @@ func parseJoin(args []string) (joinFlags, error) {
 	switch {
 	case f.server == "":
 		return f, errors.New("--server is required")
-	case !fingerprintForm.MatchString(f.serverKey):
+	case !fingerprintForm.MatchString(f.instanceKey):
 		return f, errors.New("--server-key must be SHA256: and 64 hex digits")
 	case f.code == "":
 		return f, errors.New("--code is required")
@@ -178,7 +178,7 @@ func allowed(dir string, ex *client.Exec) string {
 }
 
 func connect(ctx context.Context, dir string, s settings, k *device.Key, code, proxy string, ex *client.Exec, log *slog.Logger) error {
-	cfg := client.Config{Server: s.Server, ServerKey: s.ServerKey, Key: k, Proxy: proxy,
+	cfg := client.Config{Server: s.Server, InstanceKey: s.InstanceKey, Key: k, Proxy: proxy,
 		Hello: device.Hello{Role: "machine", Client: "mercurius-connect/" + version, Info: info(), Capabilities: ex.Capabilities(), Enroll: code},
 		OnReady: func(r device.Ready) {
 			fmt.Println(readyLine(s.Server, r))
@@ -239,7 +239,7 @@ func main() {
 			fail(err)
 		}
 		shareScreen(ex, f.screen)
-		if !f.yes && !client.Confirm(os.Stdin, os.Stdout, f.server, f.serverKey, ex.Capabilities()) {
+		if !f.yes && !client.Confirm(os.Stdin, os.Stdout, f.server, f.instanceKey, ex.Capabilities()) {
 			fmt.Println("Not connected.")
 			return
 		}
@@ -248,7 +248,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		s := settings{Server: f.server, ServerKey: f.serverKey}
+		s := settings{Server: f.server, InstanceKey: f.instanceKey}
 		if err := saveSettings(dir, s); err != nil {
 			fail(err)
 		}

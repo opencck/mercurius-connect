@@ -39,9 +39,9 @@ const stableAfter = 5 * time.Second
 type Config struct {
 	// Server is the address of the agent, e.g. https://agent.example.
 	Server string
-	// ServerKey is the fingerprint of the instance key from the connect command.
-	ServerKey string
-	Key       *device.Key
+	// InstanceKey is the fingerprint of the instance key from the connect command.
+	InstanceKey string
+	Key         *device.Key
 	// Hello describes the device; Enroll is sent only until the first successful handshake.
 	Hello device.Hello
 	// Proxy for the outbound connection; empty — HTTPS_PROXY and the like from the environment.
@@ -123,7 +123,7 @@ func Handler(ex *Exec) protocol.Handler {
 // final errors end Run: retrying cannot fix them, and a person has to look.
 func final(err error) bool {
 	var d *device.Denied
-	return errors.As(err, &d) || errors.Is(err, device.ErrVersion) || errors.Is(err, device.ErrServerKey) ||
+	return errors.As(err, &d) || errors.Is(err, device.ErrVersion) || errors.Is(err, device.ErrInstanceKey) ||
 		errors.Is(err, device.ErrServerSignature)
 }
 
@@ -194,7 +194,7 @@ func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, 
 	}
 	c.SetReadLimit(device.MaxHandshakeMessage)
 	conn := WrapConn(c)
-	ready, pol, err := device.ClientHandshake(dialCtx, conn.(device.TextConn), cfg.Key, cfg.Hello, device.Audience(cfg.Server), cfg.ServerKey)
+	ready, pol, err := device.ClientHandshake(dialCtx, conn.(device.TextConn), cfg.Key, cfg.Hello, device.Audience(cfg.Server), cfg.InstanceKey)
 	if err != nil {
 		var d *device.Denied
 		if errors.As(err, &d) {
@@ -242,12 +242,12 @@ func keepAlive(ctx context.Context, c *websocket.Conn, sess *protocol.Session, p
 // connect command can be posted in a group chat by anyone, and the address is what tells a fake one apart.
 //
 // spec: brief/connections.md#регистрация-машины — the person confirms the server before the first connection
-func Confirm(in io.Reader, out io.Writer, server, serverKey string, capabilities []string) bool {
+func Confirm(in io.Reader, out io.Writer, server, instanceKey string, capabilities []string) bool {
 	allowed := "nothing yet"
 	if len(capabilities) > 0 {
 		allowed = strings.Join(capabilities, ", ")
 	}
-	fmt.Fprintf(out, "Connect this machine to the agent at %s\n  server key: %s\n  allowed:    %s\nCheck the address. Connect? [y/N] ", server, serverKey, allowed)
+	fmt.Fprintf(out, "Connect this machine to the agent at %s\n  server key: %s\n  allowed:    %s\nCheck the address. Connect? [y/N] ", server, instanceKey, allowed)
 	line, _ := bufio.NewReader(in).ReadString('\n')
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes"

@@ -12,7 +12,7 @@ import (
 
 func TestSettingsRoundTrip(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "mc")
-	in := settings{Server: "https://agent.example", ServerKey: "SHA256:ab"}
+	in := settings{Server: "https://agent.example", InstanceKey: "SHA256:ab"}
 	if err := saveSettings(dir, in); err != nil {
 		t.Fatal(err)
 	}

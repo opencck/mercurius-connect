@@ -25,17 +25,17 @@ mercurius-connect forget    # 删除这台机器的密钥
 mercurius-connect version
 ```
 
-代理会在这里运行 bash、CMD 或 PowerShell 命令。每条命令在运行前和结束时都会打印出来，并写入密钥旁边的
+智能体会在这里运行 bash、CMD 或 PowerShell 命令。每条命令在运行前和结束时都会打印出来，并写入密钥旁边的
 `actions.log`。如需限制，请在那里放置 `policy.json`：
 
 ```
 {"shells": ["powershell"], "cwd": ["C:\\Work"], "files": ["C:\\Work"], "network": ["db.corp:5432", "10.0.0.0/8:22"]}
 ```
 
-`shells` — 允许的 shell；`cwd` — 命令可以开始的文件夹；`files` — 代理可以列出、读取和写入其中文件的文件夹（默认是你的主文件夹）；`network` — 代理可以通过本机连接的地址 `主机:端口`（名称、地址或如 `10.0.0.0/8` 的网段，端口为数字或 `*`；默认不允许任何地址）。`cwd` 只限制起始文件夹：命令仍然可以读取你的用户能读取的
+`shells` — 允许的 shell；`cwd` — 命令可以开始的文件夹；`files` — 智能体可以列出、读取和写入其中文件的文件夹（默认是你的主文件夹）；`network` — 智能体可以通过本机连接的地址 `主机:端口`（名称、地址或如 `10.0.0.0/8` 的网段，端口为数字或 `*`；默认不允许任何地址）。`cwd` 只限制起始文件夹：命令仍然可以读取你的用户能读取的
 任何内容。没有该文件 — 允许本机所有 shell 和任意文件夹。
 
-使用 `--screen`（用于 `join` 或 `run`）时，代理还可以查看屏幕并使用鼠标和键盘（Windows 和 Linux X11）：每个操作都会打印出来，输入 `stop` 并回车即可结束共享。不加此参数时，屏幕永远不会共享。
+使用 `--screen`（用于 `join` 或 `run`）时，智能体还可以查看屏幕并使用鼠标和键盘（Windows 和 Linux X11）：每个操作都会打印出来，输入 `stop` 并回车即可结束共享。不加此参数时，屏幕永远不会共享。
 
 按 Ctrl+C 断开。密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取。代理取自 `HTTPS_PROXY` 或 `--proxy`。
 
@@ -45,14 +45,14 @@ mercurius-connect version
 mercurius-connect autostart on [--screen]   # 每次你的用户登录时启动（默认关闭）
 mercurius-connect autostart status
 mercurius-connect autostart off
-mercurius-connect update                    # 安装代理指定的版本
+mercurius-connect update                    # 安装智能体指定的版本
 ```
 
-自动启动在 Linux 上是 systemd 用户服务，在 macOS 上是 launchd 代理，在 Windows 上是当前用户的 Run 键；只有这条命令能开启它，代理永远不能。`update` 从 `opencck/mercurius-connect` 的发布中下载本系统的二进制文件，用代理指定的 SHA-256 校验（安装了 `gh` 时还会校验构建证明），之后才替换文件；安装更旧的版本需要 `--force`。不会自动更新。
+自动启动在 Linux 上是 systemd 用户服务，在 macOS 上是 launchd 的 LaunchAgent，在 Windows 上是当前用户的 Run 键；只有这条命令能开启它，智能体永远不能。`update` 从 `opencck/mercurius-connect` 的发布中下载本系统的二进制文件，用智能体指定的 SHA-256 校验（安装了 `gh` 时还会校验构建证明），之后才替换文件；安装更旧的版本需要 `--force`。不会自动更新。
 
 移除：`mercurius-connect autostart off`、`mercurius-connect forget`，然后删除程序及其设置目录（用户设置目录中的 `mercurius-connect/`）。
 
-二进制文件目前尚未签名。Windows SmartScreen 可能提示发布者未知：请核对 SHA-256（代理发来的命令会做这件事），然后选择“更多信息”→“仍要运行”。在 macOS 上，如果 Gatekeeper 拒绝运行，请在核对校验和后执行 `xattr -d com.apple.quarantine mercurius-connect`。
+二进制文件目前尚未签名。Windows SmartScreen 可能提示发布者未知：请核对 SHA-256（智能体发来的命令会做这件事），然后选择“更多信息”→“仍要运行”。在 macOS 上，如果 Gatekeeper 拒绝运行，请在核对校验和后执行 `xattr -d com.apple.quarantine mercurius-connect`。
 
 ## Code signing policy（代码签名政策）
 
@@ -64,7 +64,7 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 
 只有本仓库发布工作流按标签构建的二进制文件才会被签名，每次发布都需批准者确认。
 
-隐私政策：除非用户或安装、运行本程序的人明确要求，本程序不会向其他网络系统传输任何信息。它只连接你通过 `--server` 指定的代理，并且只在你运行 `update` 时从本仓库的发布中下载更新。
+隐私政策：除非用户或安装、运行本程序的人明确要求，本程序不会向其他网络系统传输任何信息。它只连接你通过 `--server` 指定的智能体，并且只在你运行 `update` 时从本仓库的发布中下载更新。
 
 ## 构建
 
