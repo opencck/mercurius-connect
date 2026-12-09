@@ -22,7 +22,7 @@ const Subprotocol = "mercurius-device.1"
 const MaxHandshakeMessage = 16 << 10
 
 var (
-	// ErrServerKey: the server holds another key than the one in the connect command.
+	// ErrServerKey: the instance holds another key than the one in the connect command.
 	ErrServerKey = errors.New("server key mismatch: this is not the server you were told to connect to")
 	// ErrServerSignature: the server did not prove its key.
 	ErrServerSignature = errors.New("server signature does not verify")
@@ -167,7 +167,7 @@ func denied(raw []byte) error {
 // work goes over the connection before "ready".
 //
 // spec: brief/connections.md#рукопожатие-и-опознание-устройства
-// As A2aSocket::open in opencck/mercurius-peer: hello, challenge, auth, ready; here the server key is pinned in advance
+// As A2aSocket::open in opencck/mercurius-peer: hello, challenge, auth, ready; here the instance key is pinned in advance
 func ClientHandshake(ctx context.Context, c TextConn, k *Key, h Hello, audience, serverFingerprint string) (Ready, protocol.Policy, error) {
 	n, err := nonce()
 	if err != nil {

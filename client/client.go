@@ -39,7 +39,7 @@ const stableAfter = 5 * time.Second
 type Config struct {
 	// Server is the address of the agent, e.g. https://agent.example.
 	Server string
-	// ServerKey is the fingerprint of the server key from the connect command.
+	// ServerKey is the fingerprint of the instance key from the connect command.
 	ServerKey string
 	Key       *device.Key
 	// Hello describes the device; Enroll is sent only until the first successful handshake.
@@ -61,7 +61,7 @@ func Backoff(attempt int, rnd func() float64) time.Duration {
 	return time.Duration(base * (1 + 0.2*rnd()) * float64(time.Second))
 }
 
-// Endpoint turns the agent's address into the address of its device entrance.
+// Endpoint turns the agent's address into the address of its device endpoint.
 func Endpoint(server string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(server))
 	if err != nil || u.Host == "" {
