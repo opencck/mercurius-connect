@@ -20,7 +20,7 @@
 - входящих портов: клиент ничего не слушает;
 - отключения проверки TLS.
 
-Сторона сервера на PHP — пакет [`opencck/mercurius-device`](https://github.com/opencck/mercurius-device): тот же
+Сторона сервера на PHP — компонент [`opencck/mercurius-device`](https://github.com/opencck/mercurius-device): тот же
 протокол, проверенный теми же образцами (`protocol/testdata/frames.json`, `device/testdata/handshake.json`).
 
 ## Как устроено
@@ -212,11 +212,11 @@ XTEST; macOS и Wayland — нет); иначе отказ `-32010`, и в `hell
 ## Проверки
 
 - `go vet ./...`, `go test ./...` (в CI — с `-race`), `gofmt`, сборка шести целей без cgo.
-- Образцы кадров и векторы рукопожатия проверяет и пакет PHP.
+- Образцы кадров и векторы рукопожатия проверяет и компонент PHP.
 - Выпуск — тег `v*`: шесть бинарников, `SHA256SUMS`, подтверждение происхождения
   (`gh attestation verify <файл> --repo opencck/mercurius-connect`). Тег ставит хозяин репозитория.
 
 ## Связь с Меркурием
 
 Сабмодуль `clients/connect/` основного репозитория. Точка входа `/connect/ws`, реестр машин и инструменты агента — в ядре
-Меркурия; серверная сторона протокола — пакет `mercurius-device`.
+Меркурия; серверная сторона протокола — компонент `mercurius-device`.
