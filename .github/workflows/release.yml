@@ -40,4 +40,11 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "Binaries, SHA256SUMS and build provenance (gh attestation verify --repo $GITHUB_REPOSITORY). Code signing policy: https://github.com/$GITHUB_REPOSITORY#code-signing-policy"
+        # the owner may set the tag by publishing a release on GitHub: then the files join that release
+        run: |
+          notes="Binaries, SHA256SUMS and build provenance (gh attestation verify --repo $GITHUB_REPOSITORY). Code signing policy: https://github.com/$GITHUB_REPOSITORY#code-signing-policy"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "$notes"
+          fi
