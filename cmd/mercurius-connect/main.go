@@ -94,7 +94,8 @@ func parseJoin(args []string) (joinFlags, error) {
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&f.server, "server", "", "address of the agent")
 	fs.StringVar(&f.instanceKey, "server-key", "", "fingerprint of the agent's key")
-	fs.StringVar(&f.code, "code", "", "one-time connect code")
+	// MERCURIUS_CONNECT_CODE keeps the code off the command line, which other users of the computer can read
+	fs.StringVar(&f.code, "code", os.Getenv("MERCURIUS_CONNECT_CODE"), "one-time connect code (or MERCURIUS_CONNECT_CODE)")
 	fs.StringVar(&f.proxy, "proxy", "", "proxy for the connection")
 	fs.StringVar(&f.dir, "dir", "", "the working folder of the agent here (default: the current folder)")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask before connecting")

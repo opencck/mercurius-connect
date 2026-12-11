@@ -52,6 +52,14 @@ func TestJoinFlags(t *testing.T) {
 	}
 }
 
+func TestJoinTakesTheCodeFromTheEnvironment(t *testing.T) {
+	t.Setenv("MERCURIUS_CONNECT_CODE", "FROMENV")
+	f, err := parseJoin([]string{"--server", "https://agent.example", "--server-key", "SHA256:" + sixtyFour})
+	if err != nil || f.code != "FROMENV" {
+		t.Fatalf("%+v %v", f, err)
+	}
+}
+
 const sixtyFour = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func TestReadyLineSaysWhenTheOwnerHasToDecide(t *testing.T) {

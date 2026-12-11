@@ -58,6 +58,10 @@ func CheckDir(path string) (string, error) {
 	if err != nil {
 		return "", &Refused{"the folder does not exist"}
 	}
+	// a link or junction may lead to another machine: the real path is checked too
+	if remote(real) {
+		return "", &Refused{"a folder on another machine or a device path"}
+	}
 	if st, err := os.Stat(real); err != nil || !st.IsDir() {
 		return "", &Refused{"not a folder"}
 	}
