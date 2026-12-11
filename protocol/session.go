@@ -172,9 +172,11 @@ func (s *Session) Close() { s.fail(ErrClosed, CloseNormal, "") }
 func (s *Session) fail(err error, code int, reason string) {
 	s.closeOnce.Do(func() {
 		s.err = err
-		s.cancel()
 		close(s.closed)
+		// the close frame goes before the reading ends: a WebSocket whose read is cancelled is torn down at once,
+		// and the server would see no 1000 after a soft stop
 		_ = s.conn.Close(code, reason)
+		s.cancel()
 	})
 }
 
@@ -389,6 +391,9 @@ func (s *Session) serve(ctx context.Context, cancel context.CancelFunc, key stri
 		s.mu.Unlock()
 		cancel()
 	}()
+	if m.ID != nil {
+		ctx = context.WithValue(ctx, requestIDKey{}, *m.ID)
+	}
 	res, err := s.handler(ctx, s, m.Method, m.Params)
 	if m.ID == nil {
 		return
@@ -403,6 +408,22 @@ func (s *Session) serve(ctx context.Context, cancel context.CancelFunc, key stri
 		rpcErr = &RPCError{Code: CodeServerError, Message: err.Error()}
 	}
 	_ = s.reply(*m.ID, res, rpcErr)
+}
+
+type requestIDKey struct{}
+
+// RequestID is the id of the incoming request a handler serves, as text: a number as written, a string without its
+// quotes; empty for a notification.
+func RequestID(ctx context.Context) string {
+	raw, ok := ctx.Value(requestIDKey{}).(json.RawMessage)
+	if !ok {
+		return ""
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		return str
+	}
+	return string(raw)
 }
 
 func (s *Session) reply(id json.RawMessage, result any, rpcErr *RPCError) error {

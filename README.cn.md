@@ -29,26 +29,33 @@ mercurius-connect version
 `actions.log`。如需限制，请在那里放置 `policy.json`：
 
 ```
-{"shells": ["powershell"], "cwd": ["C:\\Work"], "files": ["C:\\Work"], "network": ["db.corp:5432", "10.0.0.0/8:22"]}
+{"shells": ["powershell"], "cwd": ["C:\\Work"], "files": ["C:\\Work"], "network": ["db.corp:5432", "10.0.0.0/8:22"],
+ "projects": {"42": "C:\\Work\\game"}}
 ```
 
 `shells` — 允许的 shell；`cwd` — 命令可以开始的文件夹；`files` — 智能体可以列出、读取和写入其中文件的文件夹（默认是你的主文件夹）；`network` — 智能体可以通过本机连接的地址 `主机:端口`（名称、地址或如 `10.0.0.0/8` 的网段，端口为数字或 `*`；默认不允许任何地址）。`cwd` 只限制起始文件夹：命令仍然可以读取你的用户能读取的
-任何内容。没有该文件 — 允许本机所有 shell 和任意文件夹。
+任何内容。没有该文件 — 允许本机所有 shell 和任意文件夹。`projects` — 按项目编号列出你的智能体的项目在本机上的文件夹：它被允许作为起始文件夹和文件文件夹，智能体为该项目在其中工作；键不是编号或路径不是现有本地文件夹的条目会被丢弃，并在输出中说明。
+
+**工作文件夹。** 智能体在你启动客户端时所在的文件夹中（或在 `--dir <文件夹>` 中，用于 `join` 和 `run`）开始命令和文件操作。如果它不在 `files` 之内，客户端会在本次运行中允许它用于文件，并说明这一点。客户端在每次连接时把这个文件夹和各项目的文件夹告诉智能体。
 
 使用 `--screen`（用于 `join` 或 `run`）时，智能体还可以查看屏幕并使用鼠标和键盘（Windows 和 Linux X11）：每个操作都会打印出来，输入 `stop` 并回车即可结束共享。不加此参数时，屏幕永远不会共享。
 
-按 Ctrl+C 断开。密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取。代理取自 `HTTPS_PROXY` 或 `--proxy`。
+按 Ctrl+C 断开。连接期间也可以输入一个词并回车：`quit`（断开）、`pause`（拒绝智能体的所有请求，但保持连接）、`resume`、`reload`（重新读取 `policy.json` 并重新连接）、`screen-off`（与 `stop` 相同）。
+
+密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取；`--home <文件夹>` 或 `MERCURIUS_CONNECT_HOME` 可以把它们以及 `policy.json` 和 `actions.log` 放到别处。代理取自 `HTTPS_PROXY` 或 `--proxy`。
+
+对于运行客户端的程序（Mercurius 桌面客户端就是这样做的），`--events` 会向 stdout 每行写一个 JSON 对象 — `state`、`ready`、`exec`、`file`、`screen`、`net`、`refused`、`paused`、`error`、`notice` — 给你看的文字则写到 stderr。这些行的协议见 [BRIEF.md](BRIEF.md)。
 
 ## 保持运行、更新、移除
 
 ```
-mercurius-connect autostart on [--screen]   # 每次你的用户登录时启动（默认关闭）
+mercurius-connect autostart on [--screen] [--dir <文件夹>]   # 每次你的用户登录时启动（默认关闭）
 mercurius-connect autostart status
 mercurius-connect autostart off
 mercurius-connect update                    # 安装智能体指定的版本
 ```
 
-自动启动在 Linux 上是 systemd 用户服务，在 macOS 上是 launchd 的 LaunchAgent，在 Windows 上是当前用户的 Run 键；只有这条命令能开启它，智能体永远不能。`update` 从 `opencck/mercurius-connect` 的发布中下载本系统的二进制文件，用智能体指定的 SHA-256 校验（安装了 `gh` 时还会校验构建证明），之后才替换文件；安装更旧的版本需要 `--force`。不会自动更新。
+自动启动在 Linux 上是 systemd 用户服务，在 macOS 上是 launchd 的 LaunchAgent，在 Windows 上是当前用户的 Run 键；只有这条命令能开启它，智能体永远不能。它会记住工作文件夹（当前文件夹或 `--dir`）。`update` 从 `opencck/mercurius-connect` 的发布中下载本系统的二进制文件，用智能体指定的 SHA-256 校验（安装了 `gh` 时还会校验构建证明），之后才替换文件；安装更旧的版本需要 `--force`。不会自动更新。
 
 移除：`mercurius-connect autostart off`、`mercurius-connect forget`，然后删除程序及其设置目录（用户设置目录中的 `mercurius-connect/`）。
 

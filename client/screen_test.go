@@ -40,7 +40,9 @@ func screenSessions(t *testing.T, d screen.Display, stop io.Reader) *protocol.Se
 	ex := NewExec(shell.Policy{}, nil)
 	if d != nil {
 		ex.EnableScreen(d)
-		ex.WatchStop(stop)
+		if typed, _ := io.ReadAll(stop); strings.TrimSpace(string(typed)) == "stop" {
+			ex.StopScreen()
+		}
 	}
 	machine := protocol.NewSession(b, pol, Handler(ex))
 	ctx, cancel := context.WithCancel(context.Background())

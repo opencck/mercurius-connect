@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"os/signal"
@@ -18,16 +19,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/opencck/mercurius-connect/autostart"
 	"github.com/opencck/mercurius-connect/client"
 	"github.com/opencck/mercurius-connect/device"
 	"github.com/opencck/mercurius-connect/release"
 	"github.com/opencck/mercurius-connect/screen"
-	"github.com/opencck/mercurius-connect/shell"
 )
 
 // version is set at release: -ldflags "-X main.version=v1.2.3".
@@ -35,32 +35,31 @@ var version = "dev"
 
 const usage = `mercurius-connect connects this machine to your Mercurius agent.
 
-  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--proxy URL]
+  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--dir DIR] [--proxy URL]
       first connection, with the command the agent sent you
-  mercurius-connect run [--proxy URL]
+  mercurius-connect run [--dir DIR] [--proxy URL]
       connect again with the saved server and key
   mercurius-connect forget
       delete the key of this machine; the agent can no longer use it
   mercurius-connect update [--force] [--proxy URL]
       install the version the agent named (SHA-256 checked; older only with --force)
-  mercurius-connect autostart on [--screen] [--proxy URL] | off | status
+  mercurius-connect autostart on [--screen] [--dir DIR] [--proxy URL] | off | status
       start this client when you log in (off by default; only you can turn it on)
   mercurius-connect version
 
 Add --screen to join or run to let the agent see the screen and use the mouse and keyboard.
+--dir is the working folder of the agent here; without it, the folder the client is started in.
+
+Anywhere on the line:
+  --home DIR   the folder of the key, settings, policy.json and actions.log (or MERCURIUS_CONNECT_HOME)
+  --events     one JSON event a line on stdout for a program; the text for you goes to stderr
+
+While connected, type a word and Enter: quit, pause, resume, reload, screen-off (stop).
 `
 
 type settings struct {
 	Server      string `json:"server"`
 	InstanceKey string `json:"server_key"`
-}
-
-func configDir() (string, error) {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(base, "mercurius-connect"), nil
 }
 
 func saveSettings(dir string, s settings) error {
@@ -83,8 +82,8 @@ func loadSettings(dir string) (settings, error) {
 }
 
 type joinFlags struct {
-	server, instanceKey, code, proxy string
-	yes, screen                      bool
+	server, instanceKey, code, proxy, dir string
+	yes, screen                           bool
 }
 
 var fingerprintForm = regexp.MustCompile(`^SHA256:[0-9a-f]{64}$`)
@@ -97,6 +96,7 @@ func parseJoin(args []string) (joinFlags, error) {
 	fs.StringVar(&f.instanceKey, "server-key", "", "fingerprint of the agent's key")
 	fs.StringVar(&f.code, "code", "", "one-time connect code")
 	fs.StringVar(&f.proxy, "proxy", "", "proxy for the connection")
+	fs.StringVar(&f.dir, "dir", "", "the working folder of the agent here (default: the current folder)")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask before connecting")
 	fs.BoolVar(&f.screen, "screen", false, "let the agent see the screen and use the mouse and keyboard")
 	if err := fs.Parse(args); err != nil {
@@ -140,30 +140,8 @@ func newKey(dir string) (*device.Key, error) {
 	return k, k.Save(filepath.Join(dir, "device.key"))
 }
 
-// executor is what this machine lets the agent run, by policy.json in the folder of the client: every command is
-// printed and written to actions.log there, for the user of the machine.
-func executor(dir string) (*client.Exec, error) {
-	p, err := shell.LoadPolicy(dir)
-	if err != nil {
-		return nil, err
-	}
-	logPath := filepath.Join(dir, "actions.log")
-	return client.NewExec(p, func(e client.Event) {
-		mark := "→"
-		if e.Done {
-			mark = "←"
-		}
-		line := fmt.Sprintf("%s %s %s", time.Now().Format(time.DateTime), mark, e.Line)
-		fmt.Println(line)
-		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-			_, _ = fmt.Fprintln(f, line)
-			_ = f.Close()
-		}
-	}), nil
-}
-
 // allowed says, before the connection, what this machine lets the agent do.
-func allowed(dir string, ex *client.Exec) string {
+func allowed(dir, work string, ex *client.Exec) string {
 	caps := ex.Capabilities()
 	shells := "none"
 	if len(caps) > 0 {
@@ -173,22 +151,20 @@ func allowed(dir string, ex *client.Exec) string {
 	if len(ex.Policy.Cwd) > 0 {
 		folders = strings.Join(ex.Policy.Cwd, ", ") + " (only the starting folder; commands read whatever this user may)"
 	}
-	return fmt.Sprintf("Commands: %s\nStarting folders: %s\nPolicy: %s\nLog of actions: %s",
-		shells, folders, filepath.Join(dir, "policy.json"), filepath.Join(dir, "actions.log"))
-}
-
-func connect(ctx context.Context, dir string, s settings, k *device.Key, code, proxy string, ex *client.Exec, log *slog.Logger) error {
-	cfg := client.Config{Server: s.Server, InstanceKey: s.InstanceKey, Key: k, Proxy: proxy,
-		Hello: device.Hello{Role: "machine", Client: "mercurius-connect/" + version, Info: info(), Capabilities: ex.Capabilities(), Enroll: code},
-		OnReady: func(r device.Ready) {
-			fmt.Println(readyLine(s.Server, r))
-			if exe, err := os.Executable(); err == nil {
-				release.Cleanup(exe) // this version works: what an update on Windows moved aside may go
-			}
-			offer(dir, r)
-		}}
-	fmt.Printf("This machine's key: %s\n%s\n", k.Fingerprint(), allowed(dir, ex))
-	return client.Run(ctx, cfg, client.Handler(ex), log)
+	files := "the home folder of this user"
+	if len(ex.Policy.Files) > 0 {
+		files = strings.Join(ex.Policy.Files, ", ")
+	}
+	text := fmt.Sprintf("Commands: %s\nStarting folders: %s\nFolders for files: %s\nWorking folder: %s", shells, folders, files, work)
+	if len(ex.Policy.Projects) > 0 {
+		ids := slices.Sorted(maps.Keys(ex.Policy.Projects))
+		parts := make([]string, 0, len(ids))
+		for _, id := range ids {
+			parts = append(parts, id+" "+ex.Policy.Projects[id])
+		}
+		text += "\nFolders of projects: " + strings.Join(parts, ", ")
+	}
+	return text + fmt.Sprintf("\nPolicy: %s\nLog of actions: %s", filepath.Join(dir, "policy.json"), filepath.Join(dir, "actions.log"))
 }
 
 // readyLine is what the person sees after each successful handshake: a machine of a member waits on the line
@@ -201,7 +177,7 @@ func readyLine(server string, r device.Ready) string {
 }
 
 // offer keeps the release the agent named and says when it is newer than this client; nothing is installed by itself.
-func offer(dir string, r device.Ready) {
+func offer(dir string, r device.Ready, out *output) {
 	if r.Release == nil {
 		return
 	}
@@ -210,40 +186,47 @@ func offer(dir string, r device.Ready) {
 		return
 	}
 	if release.Newer(o.Version, version) {
-		fmt.Printf("Version %s of this client is available (you run %s): mercurius-connect update\n", o.Version, version)
+		out.notice(fmt.Sprintf("Version %s of this client is available (you run %s): mercurius-connect update", o.Version, version))
 	}
 }
 
+// out is where this run speaks; main sets it from --events.
+var out = newOutput(false, os.Stdout, os.Stderr)
+
 func main() {
-	if len(os.Args) < 2 {
+	g, args, err := splitGlobals(os.Args[1:])
+	if err != nil {
+		fail(err)
+	}
+	out = newOutput(g.events, os.Stdout, os.Stderr)
+	if len(args) < 1 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	dir, err := configDir()
+	dir, err := configDir(g)
 	if err != nil {
 		fail(err)
 	}
-	switch os.Args[1] {
+	switch args[0] {
 	case "version":
-		fmt.Println("mercurius-connect", version)
+		out.say("mercurius-connect", version)
 	case "join":
-		f, err := parseJoin(os.Args[2:])
+		f, err := parseJoin(args[1:])
 		if err != nil {
 			fail(err)
 		}
-		ex, err := executor(dir)
+		work, err := workDir(f.dir)
 		if err != nil {
 			fail(err)
 		}
-		shareScreen(ex, f.screen)
-		if !f.yes && !client.Confirm(os.Stdin, os.Stdout, f.server, f.instanceKey, ex.Capabilities()) {
-			fmt.Println("Not connected.")
+		ex := prepare(dir, work, f.screen)
+		if !f.yes && !client.Confirm(os.Stdin, out.human, f.server, f.instanceKey, ex.Capabilities()) {
+			out.say("Not connected.")
 			return
 		}
-		ex.WatchStop(os.Stdin)
 		k, err := newKey(dir)
 		if err != nil {
 			fail(err)
@@ -252,14 +235,14 @@ func main() {
 		if err := saveSettings(dir, s); err != nil {
 			fail(err)
 		}
-		if err := connect(ctx, dir, s, k, f.code, f.proxy, ex, log); err != nil {
-			fail(err)
-		}
+		r := &runner{o: out, dir: dir, work: work, s: s, k: k, code: f.code, proxy: f.proxy, log: log}
+		finish(r.serve(ctx, ex, readCommands(os.Stdin)))
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
 		proxy := fs.String("proxy", "", "proxy for the connection")
 		screenFlag := fs.Bool("screen", false, "let the agent see the screen and use the mouse and keyboard")
-		_ = fs.Parse(os.Args[2:])
+		dirFlag := fs.String("dir", "", "the working folder of the agent here (default: the current folder)")
+		_ = fs.Parse(args[1:])
 		s, err := loadSettings(dir)
 		if err != nil {
 			fail(fmt.Errorf("not joined yet — run the join command the agent sent you (%w)", err))
@@ -268,20 +251,18 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		ex, err := executor(dir)
+		work, err := workDir(*dirFlag)
 		if err != nil {
 			fail(err)
 		}
-		shareScreen(ex, *screenFlag)
-		ex.WatchStop(os.Stdin)
-		if err := connect(ctx, dir, s, k, "", *proxy, ex, log); err != nil {
-			fail(err)
-		}
+		ex := prepare(dir, work, *screenFlag)
+		r := &runner{o: out, dir: dir, work: work, s: s, k: k, proxy: *proxy, log: log}
+		finish(r.serve(ctx, ex, readCommands(os.Stdin)))
 	case "update":
 		fs := flag.NewFlagSet("update", flag.ExitOnError)
 		force := fs.Bool("force", false, "install even an older version")
 		proxy := fs.String("proxy", "", "proxy for the download")
-		_ = fs.Parse(os.Args[2:])
+		_ = fs.Parse(args[1:])
 		o, err := release.Load(dir)
 		if err != nil {
 			fail(err)
@@ -294,74 +275,118 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		if err := release.Update(ctx, hc, exe, version, o, *force, func(s string) { fmt.Println(s) }); err != nil {
+		if err := release.Update(ctx, hc, exe, version, o, *force, func(s string) { out.say(s) }); err != nil {
 			fail(err)
 		}
-		fmt.Printf("Installed %s. Start the client again (or restart the autostart service).\n", o.Version)
+		out.sayf("Installed %s. Start the client again (or restart the autostart service).", o.Version)
 	case "autostart":
-		autostartCommand(os.Args[2:])
+		autostartCommand(g, dir, args[1:])
 	case "forget":
 		if err := os.Remove(filepath.Join(dir, "device.key")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			fail(err)
 		}
 		_ = os.Remove(filepath.Join(dir, "config.json"))
-		fmt.Println("The key of this machine is deleted.")
+		out.say("The key of this machine is deleted.")
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
 }
 
+// prepare reads the policy of this run and opens the screen for --screen; what changed is said before the link.
+func prepare(dir, work string, screenOn bool) *client.Exec {
+	p, notes, err := loadPolicy(dir, work)
+	if err != nil {
+		fail(err)
+	}
+	for _, n := range notes {
+		out.notice(n)
+	}
+	ex := newExec(dir, p, out)
+	shareScreen(ex, screenOn)
+	return ex
+}
+
+// finish ends join and run: quit and Ctrl+C stop with 0, a refusal of the server with 1.
+func finish(err error) {
+	if err != nil {
+		fail(err)
+	}
+	out.event("state", map[string]any{"state": "stopped", "detail": ""})
+	out.say("Disconnected.")
+}
+
+// autostartArgs is the command the system starts at login: the working folder always explicit (a service starts
+// elsewhere), the folder of the client when it is not the default.
+func autostartArgs(screenOn bool, proxy, work, home string) []string {
+	run := []string{"run", "--dir", work}
+	if screenOn {
+		run = append(run, "--screen")
+	}
+	if proxy != "" {
+		run = append(run, "--proxy", proxy)
+	}
+	if home != "" {
+		run = append(run, "--home", home)
+	}
+	return run
+}
+
 // autostartCommand turns the start at login on or off, or says its state; only this local command does it.
-func autostartCommand(args []string) {
+func autostartCommand(g globals, dir string, args []string) {
 	if len(args) == 0 {
-		fail(errors.New("autostart on [--screen] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--dir DIR] [--proxy URL] | off | status"))
 	}
 	switch args[0] {
 	case "on":
 		fs := flag.NewFlagSet("autostart on", flag.ExitOnError)
 		screenOn := fs.Bool("screen", false, "share the screen at each login")
 		proxy := fs.String("proxy", "", "proxy for the connection")
+		dirFlag := fs.String("dir", "", "the working folder of the agent here (default: the current folder)")
 		_ = fs.Parse(args[1:])
 		exe, err := os.Executable()
 		if err != nil {
 			fail(err)
 		}
-		run := []string{"run"}
-		if *screenOn {
-			run = append(run, "--screen")
-		}
-		if *proxy != "" {
-			if u, err := url.Parse(*proxy); err == nil && u.User != nil {
-				fmt.Println("Warning: the proxy password goes into the start command of the system (other programs of this user can read it). Prefer HTTPS_PROXY in the environment of your session.")
-			}
-			run = append(run, "--proxy", *proxy)
-		}
-		where, err := autostart.Enable(exe, run)
+		work, err := workDir(*dirFlag)
 		if err != nil {
 			fail(err)
 		}
-		fmt.Println("The client starts at each login of this user:", where)
+		if *proxy != "" {
+			if u, err := url.Parse(*proxy); err == nil && u.User != nil {
+				out.say("Warning: the proxy password goes into the start command of the system (other programs of this user can read it). Prefer HTTPS_PROXY in the environment of your session.")
+			}
+		}
+		home := ""
+		if g.home != "" || os.Getenv(homeEnv) != "" {
+			home = dir
+		}
+		where, err := autostart.Enable(exe, autostartArgs(*screenOn, *proxy, work, home))
+		if err != nil {
+			fail(err)
+		}
+		out.say("The client starts at each login of this user:", where)
+		out.say("Working folder:", work)
 		if *screenOn {
-			fmt.Println("The SCREEN is shared at each login: the agent may see it and use the mouse and keyboard. Turn it off with: mercurius-connect autostart off")
+			out.say("The SCREEN is shared at each login: the agent may see it and use the mouse and keyboard. Turn it off with: mercurius-connect autostart off")
 		}
 	case "off":
 		if err := autostart.Disable(); err != nil {
 			fail(err)
 		}
-		fmt.Println("The client no longer starts at login.")
+		out.say("The client no longer starts at login.")
 	case "status":
 		on, cmd := autostart.Status()
 		if !on {
-			fmt.Println("Autostart is off.")
+			out.say("Autostart is off.")
 			return
 		}
-		fmt.Println("Autostart is on:", cmd)
+		out.say("Autostart is on:", cmd)
 		if strings.Contains(cmd, "--screen") {
-			fmt.Println("The screen is shared at each login.")
+			out.say("The screen is shared at each login.")
 		}
 	default:
-		fail(errors.New("autostart on [--screen] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--dir DIR] [--proxy URL] | off | status"))
 	}
 }
 
@@ -372,14 +397,15 @@ func shareScreen(ex *client.Exec, on bool) {
 	}
 	d, err := screen.Open()
 	if err != nil {
-		fmt.Println("The screen is not shared:", err)
+		out.say("The screen is not shared:", err)
 		return
 	}
 	ex.EnableScreen(d)
-	fmt.Println("The screen is shared: the agent may see it and use the mouse and keyboard; every action is printed here. Type stop and Enter to end the sharing.")
+	out.say("The screen is shared: the agent may see it and use the mouse and keyboard; every action is printed here. Type stop and Enter to end the sharing.")
 }
 
 func fail(err error) {
+	out.event("error", map[string]any{"message": err.Error()})
 	fmt.Fprintln(os.Stderr, "mercurius-connect:", err)
 	os.Exit(1)
 }

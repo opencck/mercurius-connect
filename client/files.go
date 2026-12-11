@@ -26,12 +26,18 @@ func decode(params json.RawMessage, v any) error {
 	return nil
 }
 
+// fileEvent tells a program about a file: op list, read or write; size nil when not known.
+func (e *Exec) fileEvent(phase, op, path string, size any, ok bool) {
+	e.notify("file", map[string]any{"phase": phase, "op": op, "path": path, "size": size, "ok": ok})
+}
+
 // failure turns an error of the files package into the answer the server reads.
-func (e *Exec) failure(what string, err error) error {
+func (e *Exec) failure(what, op, path string, err error) error {
+	e.fileEvent("end", op, path, nil, false)
 	var refused *shell.Refused
 	if errors.As(err, &refused) {
 		e.tell(Event{Done: true, Line: what + " refused: " + refused.Reason})
-		return &protocol.RPCError{Code: CodeRefused, Message: refused.Reason}
+		return e.refuse("file", refused.Reason)
 	}
 	e.tell(Event{Done: true, Line: what + " failed"})
 	return &protocol.RPCError{Code: CodeCancelled, Message: "the transfer did not finish"}
@@ -53,12 +59,17 @@ func (e *Exec) fileList(params json.RawMessage) (any, error) {
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
+	if err := e.held("file"); err != nil {
+		return nil, err
+	}
 	e.tell(Event{Line: "list " + visible(p.Path)})
+	e.fileEvent("start", "list", p.Path, nil, true)
 	entries, cut, err := files.List(e.Policy, p.Path)
 	if err != nil {
-		return nil, e.failure("list", err)
+		return nil, e.failure("list", "list", p.Path, err)
 	}
 	e.tell(Event{Done: true, Line: fmt.Sprintf("list: %d entries", len(entries))})
+	e.fileEvent("end", "list", p.Path, nil, true)
 	if entries == nil {
 		entries = []files.Entry{}
 	}
@@ -80,17 +91,22 @@ func (e *Exec) fileRead(ctx context.Context, s *protocol.Session, params json.Ra
 	if err != nil {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad stream"}
 	}
+	if err := e.held("file"); err != nil {
+		_ = st.Reset(ctx, "refused")
+		return nil, err
+	}
 	release, err := e.slot()
 	if err != nil {
 		_ = st.Reset(ctx, "busy")
 		return nil, err
 	}
 	e.tell(Event{Line: "send file " + visible(p.Path)})
+	e.fileEvent("start", "read", p.Path, nil, true)
 	out, err := files.Open(ctx, e.Policy, p.Path, p.Max)
 	if err != nil {
 		release()
 		_ = st.Reset(ctx, "refused")
-		return nil, e.failure("send", err)
+		return nil, e.failure("send", "read", p.Path, err)
 	}
 	// the request ends with the answer; the bytes go on under the session, until sent or the server resets the stream
 	bg := context.WithoutCancel(ctx)
@@ -99,10 +115,12 @@ func (e *Exec) fileRead(ctx context.Context, s *protocol.Session, params json.Ra
 		if err := out.Send(bg, streamWriter{bg, st}); err != nil {
 			_ = st.Reset(bg, "failed")
 			e.tell(Event{Done: true, Line: "send failed"})
+			e.fileEvent("end", "read", p.Path, nil, false)
 			return
 		}
 		_ = st.CloseWrite(bg)
 		e.tell(Event{Done: true, Line: fmt.Sprintf("sent %d bytes", out.Size)})
+		e.fileEvent("end", "read", p.Path, out.Size, true)
 	}()
 	return map[string]any{"size": out.Size, "sha256": out.Sum}, nil
 }
@@ -124,17 +142,22 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 	if err != nil {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad stream"}
 	}
+	if err := e.held("file"); err != nil {
+		_ = st.Reset(ctx, "refused")
+		return nil, err
+	}
 	release, err := e.slot()
 	if err != nil {
 		_ = st.Reset(ctx, "busy")
 		return nil, err
 	}
 	e.tell(Event{Line: fmt.Sprintf("receive file %s (%d bytes)", visible(p.Path), p.Size)})
+	e.fileEvent("start", "write", p.Path, p.Size, true)
 	in, err := files.Prepare(e.Policy, p.Path, p.Size, p.Sha256, p.Overwrite)
 	if err != nil {
 		release()
 		_ = st.Reset(ctx, "refused")
-		return nil, e.failure("receive", err)
+		return nil, e.failure("receive", "write", p.Path, err)
 	}
 	bg := context.WithoutCancel(ctx)
 	go func() {
@@ -149,6 +172,10 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 			}
 			_ = st.Reset(bg, reason)
 			e.tell(Event{Done: true, Line: "receive refused: " + reason})
+			e.fileEvent("end", "write", p.Path, nil, false)
+			if errors.As(err, &refusedErr) {
+				e.notify("refused", map[string]any{"what": "file", "reason": refusedErr.Reason})
+			}
 			return
 		}
 		b, _ := json.Marshal(map[string]int64{"size": n})
@@ -156,6 +183,7 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 			_ = st.CloseWrite(bg)
 		}
 		e.tell(Event{Done: true, Line: fmt.Sprintf("received %d bytes", n)})
+		e.fileEvent("end", "write", p.Path, n, true)
 	}()
 	return map[string]any{}, nil
 }

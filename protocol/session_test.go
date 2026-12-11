@@ -428,3 +428,27 @@ func TestCancelRightAfterTheRequestIsNotLost(t *testing.T) {
 		t.Fatal("the early $/cancel was lost")
 	}
 }
+
+func TestTheHandlerKnowsTheIdOfItsRequest(t *testing.T) {
+	ids := make(chan string, 2)
+	h := func(ctx context.Context, s *Session, method string, params json.RawMessage) (any, error) {
+		ids <- RequestID(ctx)
+		return map[string]any{}, nil
+	}
+	p := newPair(t, testPolicy(), echoHandler, h)
+	if err := p.a.Request(ctxT(t, 2*time.Second), "x", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-ids; got == "" || strings.Trim(got, "0123456789") != "" {
+		t.Fatalf("id %q", got)
+	}
+	if err := p.a.Notify(ctxT(t, time.Second), "x", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-ids; got != "" {
+		t.Fatalf("a notification has an id: %q", got)
+	}
+	if RequestID(context.Background()) != "" {
+		t.Fatal("an id out of nowhere")
+	}
+}

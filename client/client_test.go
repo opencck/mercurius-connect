@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,6 +68,7 @@ type testServer struct {
 	connections atomic.Int32
 	pings       atomic.Int32
 	enrolls     chan string
+	closes      chan websocket.StatusCode
 }
 
 func (s *testServer) handler(t *testing.T, audience *string) http.HandlerFunc {
@@ -117,7 +119,12 @@ func (s *testServer) handler(t *testing.T, audience *string) http.HandlerFunc {
 		sess := protocol.NewSession(WrapConn(c), protocol.DefaultPolicy(), func(context.Context, *protocol.Session, string, json.RawMessage) (any, error) {
 			return nil, protocol.ErrMethodNotFound
 		})
-		go func() { _ = sess.Run(context.Background()) }()
+		go func() {
+			err := sess.Run(context.Background())
+			if s.closes != nil {
+				s.closes <- websocket.CloseStatus(err)
+			}
+		}()
 		var res map[string]bool
 		if err := sess.Request(ctx, "ping", nil, &res); err == nil && res["pong"] {
 			s.pings.Add(1)
@@ -215,6 +222,68 @@ func TestRunAgainstTestServer(t *testing.T) {
 		defer cancel()
 		if err := Run(ctx, cfg, Handler(nil), quiet()); !errors.Is(err, device.ErrInstanceKey) {
 			t.Fatalf("want ErrInstanceKey, got %v", err)
+		}
+	})
+}
+
+func TestRunTellsItsStatesAndClosesNormally(t *testing.T) {
+	instanceKey, _ := device.GenerateKey()
+
+	t.Run("connecting, online, then a stop closes with 1000", func(t *testing.T) {
+		s := &testServer{key: instanceKey, closes: make(chan websocket.StatusCode, 1)}
+		url := startServer(t, s)
+		cfg := testConfig(t, url, instanceKey)
+		var mu sync.Mutex
+		var states []string
+		online := make(chan struct{})
+		cfg.OnState = func(state, detail string) {
+			mu.Lock()
+			defer mu.Unlock()
+			states = append(states, state)
+			if state == "online" {
+				close(online)
+			}
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- Run(ctx, cfg, Handler(nil), quiet()) }()
+		select {
+		case <-online:
+		case <-time.After(5 * time.Second):
+			t.Fatal("not online")
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		select {
+		case code := <-s.closes:
+			if code != websocket.StatusNormalClosure {
+				t.Fatalf("closed with %d", code)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the server saw no close")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(states) != 2 || states[0] != "connecting" || states[1] != "online" {
+			t.Fatalf("states %v", states)
+		}
+	})
+
+	t.Run("a denial is refused with its code", func(t *testing.T) {
+		s := &testServer{key: instanceKey, deny: "revoked"}
+		url := startServer(t, s)
+		cfg := testConfig(t, url, instanceKey)
+		var last, detail string
+		cfg.OnState = func(st, d string) { last, detail = st, d }
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := Run(ctx, cfg, Handler(nil), quiet()); err == nil {
+			t.Fatal("no error")
+		}
+		if last != "refused" || detail != "revoked" {
+			t.Fatalf("%s %s", last, detail)
 		}
 	})
 }

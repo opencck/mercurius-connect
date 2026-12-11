@@ -48,6 +48,9 @@ type Config struct {
 	Proxy string
 	// OnReady is told about each successful handshake.
 	OnReady func(device.Ready)
+	// OnState is told how the link goes: connecting, online, pending, offline (detail — why), refused (detail — the
+	// code of the server's denial or the reason); nil — nobody listens.
+	OnState func(state, detail string)
 
 	backoff func(attempt int) time.Duration
 }
@@ -137,16 +140,39 @@ func Run(ctx context.Context, cfg Config, h protocol.Handler, log *slog.Logger) 
 	if pause == nil {
 		pause = func(n int) time.Duration { return Backoff(n, rand.Float64) }
 	}
+	state := cfg.OnState
+	if state == nil {
+		state = func(string, string) {}
+	}
 	attempt := 0
 	for {
 		start := time.Now()
-		err := once(ctx, cfg, endpoint, h, log, func() { cfg.Hello.Enroll = "" })
+		state("connecting", "")
+		err := once(ctx, cfg, endpoint, h, log, func(r device.Ready) {
+			cfg.Hello.Enroll = ""
+			if r.Status == "pending" {
+				state("pending", "")
+			} else {
+				state("online", "")
+			}
+		})
 		if ctx.Err() != nil {
 			return nil
 		}
 		if final(err) {
+			var d *device.Denied
+			if errors.As(err, &d) {
+				state("refused", d.Code)
+			} else {
+				state("refused", err.Error())
+			}
 			return err
 		}
+		detail := "the connection ended"
+		if err != nil {
+			detail = err.Error()
+		}
+		state("offline", detail)
 		if time.Since(start) > stableAfter {
 			attempt = 0
 		}
@@ -176,7 +202,7 @@ func httpClient(proxy string) (*http.Client, error) {
 	return &http.Client{Transport: t}, nil
 }
 
-func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, log *slog.Logger, spent func()) error {
+func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, log *slog.Logger, spent func(device.Ready)) error {
 	hc, err := httpClient(cfg.Proxy)
 	if err != nil {
 		return err
@@ -202,7 +228,7 @@ func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, 
 		}
 		return err
 	}
-	spent()
+	spent(ready)
 	if cfg.OnReady != nil {
 		cfg.OnReady(ready)
 	}

@@ -57,6 +57,12 @@ type Hello struct {
 	Info         Info     `json:"info"`
 	Capabilities []string `json:"capabilities"`
 	Enroll       string   `json:"enroll,omitempty"`
+	// Dir is the working folder of the machine, and Projects the folder of a project by its number: for the server
+	// to show and to start in by default; what may be done there the client decides.
+	//
+	// spec: brief/connections.md#рабочий-каталог-машины
+	Dir      string            `json:"dir,omitempty"`
+	Projects map[string]string `json:"projects,omitempty"`
 }
 
 // Challenge is the server's proof of its key and its link params.

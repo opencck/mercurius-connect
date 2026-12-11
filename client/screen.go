@@ -1,15 +1,12 @@
 package client
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
-	"io"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,23 +34,23 @@ func (e *Exec) EnableScreen(d screen.Display) {
 	e.screen = &screenState{display: d}
 }
 
-// WatchStop reads lines of the terminal: "stop" ends the sharing of the screen until the client is started again.
-func (e *Exec) WatchStop(in io.Reader) {
-	if e.screen == nil {
-		return
+// StopScreen ends the sharing of the screen until the client is started again: the person at the machine typed stop
+// (or screen-off). False when the screen was not shared or is already off.
+func (e *Exec) StopScreen() bool {
+	if e.screen == nil || e.screen.off.Swap(true) {
+		return false
 	}
-	go func() {
-		sc := bufio.NewScanner(in)
-		for sc.Scan() {
-			if strings.EqualFold(strings.TrimSpace(sc.Text()), "stop") {
-				e.screen.off.Store(true)
-				e.tell(Event{Done: true, Line: "SCREEN: sharing stopped by the user; start the client with --screen to share again"})
-				return
-			}
-		}
-		// no terminal to read (a service, nohup): stop cannot be typed here, only stopping the client ends the sharing
+	e.tell(Event{Done: true, Line: "SCREEN: sharing stopped by the user; start the client with --screen to share again"})
+	e.notify("screen", map[string]any{"phase": "stop", "action": "stop"})
+	return true
+}
+
+// NoInput says, when the screen is shared, that the terminal gives no input: in a service or under nohup stop cannot
+// be typed, only stopping the client ends the sharing.
+func (e *Exec) NoInput() {
+	if e.screen != nil && !e.screen.off.Load() {
 		e.tell(Event{Done: true, Line: "SCREEN: this terminal gives no input — typing stop is not possible; stop the client to end the sharing"})
-	}()
+	}
 }
 
 type spaceParams struct {
@@ -84,16 +81,20 @@ func region(r image.Rectangle) []int {
 	return []int{r.Min.X, r.Min.Y, r.Max.X, r.Max.Y}
 }
 
-func (e *Exec) screenReady() (*screenState, error) {
+func (e *Exec) screenReady(action string) (*screenState, error) {
 	st := e.screen
 	switch {
 	case st == nil:
-		return nil, &protocol.RPCError{Code: CodeRefused, Message: "the screen is not shared: the client was started without --screen"}
+		return nil, e.refuse("screen", "the screen is not shared: the client was started without --screen")
 	case st.off.Load():
-		return nil, &protocol.RPCError{Code: CodeRefused, Message: "the user stopped sharing the screen"}
+		return nil, e.refuse("screen", "the user stopped sharing the screen")
+	}
+	if err := e.held("screen"); err != nil {
+		return nil, err
 	}
 	if !st.told.Swap(true) {
 		e.tell(Event{Line: "SCREEN: the agent is using the screen of this machine — type stop and Enter to end it"})
+		e.notify("screen", map[string]any{"phase": "start", "action": action})
 	}
 	return st, nil
 }
@@ -115,7 +116,7 @@ func (e *Exec) screenShot(ctx context.Context, s *protocol.Session, params json.
 	if err != nil {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad stream"}
 	}
-	sc, err := e.screenReady()
+	sc, err := e.screenReady("shot")
 	if err != nil {
 		_ = st.Reset(ctx, "refused")
 		return nil, err
@@ -142,8 +143,9 @@ func (e *Exec) screenShot(ctx context.Context, s *protocol.Session, params json.
 	if err != nil {
 		_ = st.Reset(ctx, "failed")
 		e.tell(Event{Done: true, Line: "SCREEN: " + what + " failed"})
-		return nil, &protocol.RPCError{Code: CodeRefused, Message: "the screen was not captured: " + err.Error()}
+		return nil, e.refuse("screen", "the screen was not captured: "+err.Error())
 	}
+	e.notify("screen", map[string]any{"phase": "act", "action": "shot"})
 	sum := sha256.Sum256(shot.PNG)
 	e.tell(Event{Done: true, Line: fmt.Sprintf("SCREEN: %s %dx%d", what, shot.Width, shot.Height)})
 	bg := context.WithoutCancel(ctx)
@@ -180,7 +182,7 @@ func (e *Exec) screenAct(params json.RawMessage) (any, error) {
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	sc, err := e.screenReady()
+	sc, err := e.screenReady(p.Action)
 	if err != nil {
 		return nil, err
 	}
@@ -211,8 +213,9 @@ func (e *Exec) screenAct(params json.RawMessage) (any, error) {
 	a := screen.Action{Kind: p.Action, X: p.X, Y: p.Y, X2: p.X2, Y2: p.Y2, Button: p.Button, Text: p.Text, Keys: p.Keys, DX: p.DX, DY: p.DY, Space: sp}
 	if err := screen.Do(sc.display, a); err != nil {
 		e.tell(Event{Done: true, Line: line + " refused: " + err.Error()})
-		return nil, &protocol.RPCError{Code: CodeRefused, Message: err.Error()}
+		return nil, e.refuse("screen", err.Error())
 	}
+	e.notify("screen", map[string]any{"phase": "act", "action": p.Action})
 	// a moment for the screen to answer before the next shot
 	time.Sleep(150 * time.Millisecond)
 	e.tell(Event{Done: true, Line: line + " done"})

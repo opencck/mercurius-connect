@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/opencck/mercurius-connect/network"
 	"github.com/opencck/mercurius-connect/protocol"
@@ -32,6 +33,9 @@ type Event struct {
 	Line string
 }
 
+// PausedReason is the refusal of every request while the person at the machine holds the client paused.
+const PausedReason = "paused by the person on this machine"
+
 // Exec runs the commands of the agent under the client local policy, at most shell.MaxRunning at once, telling each one.
 //
 // spec: brief/connections.md#команды-на-машине
@@ -47,6 +51,10 @@ type Exec struct {
 	rulesErr error
 	// the screen, when the client started with --screen
 	screen *screenState
+	// paused by the person at the machine: every request is refused, the link stays
+	paused *atomic.Bool
+	// notify gives a program the same events as lines of JSON (--events)
+	notify func(name string, fields map[string]any)
 }
 
 // NewExec — tell may be nil.
@@ -55,7 +63,55 @@ func NewExec(p shell.Policy, tell func(Event)) *Exec {
 		tell = func(Event) {}
 	}
 	rules, err := network.Parse(p.Network)
-	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers), conns: make(chan struct{}, MaxConns), rules: rules, rulesErr: err}
+	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers),
+		conns: make(chan struct{}, MaxConns), rules: rules, rulesErr: err, paused: &atomic.Bool{},
+		notify: func(string, map[string]any) {}}
+}
+
+// WithPolicy is the same client with a policy read again: the limits of what runs at once, the screen and the pause
+// stay shared, so a reload neither doubles the limits nor lifts a pause.
+func (e *Exec) WithPolicy(p shell.Policy) *Exec {
+	next := *e
+	next.Policy = p
+	next.rules, next.rulesErr = network.Parse(p.Network)
+	return &next
+}
+
+// OnEvent gives every event to fn as well (name and fields of a line of --events); set before the link starts.
+func (e *Exec) OnEvent(fn func(name string, fields map[string]any)) {
+	if fn != nil {
+		e.notify = fn
+	}
+}
+
+// SetPaused holds or lets go every request of the agent; the person at the machine does it, never the server.
+func (e *Exec) SetPaused(on bool) {
+	if e.paused.Swap(on) == on {
+		return
+	}
+	if on {
+		e.tell(Event{Done: true, Line: "PAUSED: every request of the agent is refused until you type resume"})
+	} else {
+		e.tell(Event{Done: true, Line: "RESUMED: the agent's requests are served again"})
+	}
+	e.notify("paused", map[string]any{"paused": on})
+}
+
+// Paused — the person at the machine holds the client paused.
+func (e *Exec) Paused() bool { return e.paused.Load() }
+
+// refuse is the answer -32010 with its reason, told to a program as the event refused.
+func (e *Exec) refuse(what, reason string) error {
+	e.notify("refused", map[string]any{"what": what, "reason": reason})
+	return &protocol.RPCError{Code: CodeRefused, Message: reason}
+}
+
+// held refuses a request while the client is paused.
+func (e *Exec) held(what string) error {
+	if e.paused.Load() {
+		return e.refuse(what, PausedReason)
+	}
+	return nil
 }
 
 // Capabilities are what the client says in hello: exec:<shell> for every shell it would run.
@@ -81,6 +137,9 @@ func (e *Exec) run(ctx context.Context, params json.RawMessage) (any, error) {
 	if err := dec.Decode(&r); err != nil {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad params of exec"}
 	}
+	if err := e.held("exec"); err != nil {
+		return nil, err
+	}
 	select {
 	case e.slots <- struct{}{}:
 		defer func() { <-e.slots }()
@@ -88,21 +147,39 @@ func (e *Exec) run(ctx context.Context, params json.RawMessage) (any, error) {
 		return nil, &protocol.RPCError{Code: CodeBusy, Message: fmt.Sprintf("%d commands already run here", shell.MaxRunning)}
 	}
 	e.tell(Event{Line: describe(r)})
+	id, cwd := protocol.RequestID(ctx), ""
+	if r.Cwd != nil {
+		cwd = *r.Cwd
+	}
+	e.notify("exec", map[string]any{"phase": "start", "id": id, "shell": r.Shell, "cwd": cwd,
+		"command": visible(shell.Mask(r.Command)), "exit": nil, "ms": 0})
 	res, err := shell.Run(ctx, r, e.Policy)
+	ended := func(exit *int, ms int64) {
+		var code any
+		if exit != nil {
+			code = *exit
+		}
+		e.notify("exec", map[string]any{"phase": "end", "id": id, "shell": r.Shell, "cwd": cwd,
+			"command": visible(shell.Mask(r.Command)), "exit": code, "ms": ms})
+	}
 	var refused *shell.Refused
 	var noShell *shell.NoShell
 	switch {
 	case errors.As(err, &refused):
 		e.tell(Event{Done: true, Line: "refused: " + refused.Reason})
-		return nil, &protocol.RPCError{Code: CodeRefused, Message: refused.Reason}
+		ended(nil, 0)
+		return nil, e.refuse("exec", refused.Reason)
 	case errors.As(err, &noShell):
 		e.tell(Event{Done: true, Line: "no shell " + noShell.Shell})
+		ended(nil, 0)
 		return nil, &protocol.RPCError{Code: CodeNoShell, Message: "no shell " + noShell.Shell + " on this machine"}
 	case err != nil:
 		e.tell(Event{Done: true, Line: "cancelled by the agent"})
+		ended(nil, 0)
 		return nil, &protocol.RPCError{Code: CodeCancelled, Message: "cancelled"}
 	}
 	e.tell(Event{Done: true, Line: outcome(res)})
+	ended(res.Exit, res.Ms)
 	return res, nil
 }
 

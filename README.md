@@ -31,32 +31,50 @@ The agent runs commands here in bash, CMD or PowerShell. Every command is printe
 and written to `actions.log` next to the key. To limit it, put `policy.json` there:
 
 ```
-{"shells": ["powershell"], "cwd": ["C:\\Work"], "files": ["C:\\Work"], "network": ["db.corp:5432", "10.0.0.0/8:22"]}
+{"shells": ["powershell"], "cwd": ["C:\\Work"], "files": ["C:\\Work"], "network": ["db.corp:5432", "10.0.0.0/8:22"],
+ "projects": {"42": "C:\\Work\\game"}}
 ```
 
 `shells` — the shells allowed; `cwd` — the folders a command may start in; `files` — the folders whose files the
 agent may list, read and write (by default your home folder); `network` — the addresses `host:port` the agent may
 connect to through this machine (a name, an address or a network like `10.0.0.0/8`, a port or `*`; by default none). `cwd` limits only the starting folder:
-a command still reads whatever your user may. No file — every shell of this machine and any folder.
+a command still reads whatever your user may. No file — every shell of this machine and any folder. `projects` — the
+folder of a project of your agent on this machine, by the number of the project: it is allowed as a starting folder
+and for files, and the agent works there for that project; an entry that is not a number and an existing local
+folder is dropped with a line in the output.
+
+**Working folder.** The agent starts its commands and files in the folder you start the client in, or in
+`--dir <folder>` (on `join` and `run`). If it is outside `files`, it is allowed for files in this run, and the client
+says so. The client tells the agent this folder and the folders of projects at each connection.
 
 With `--screen` (on `join` or `run`) the agent may also see the screen and use the mouse and keyboard (Windows and
 Linux X11): every action is printed, and typing `stop` and Enter ends the sharing. Without the flag the screen is
 never shared.
 
-Press Ctrl+C to disconnect. The key and settings live in your user's settings folder (`mercurius-connect/`),
-readable by you only. A proxy is taken from `HTTPS_PROXY` or `--proxy`.
+Press Ctrl+C to disconnect, or type a word and Enter while connected: `quit` (disconnect), `pause` (refuse every
+request of the agent, staying connected), `resume`, `reload` (read `policy.json` again and reconnect), `screen-off`
+(the same as `stop`).
+
+The key and settings live in your user's settings folder (`mercurius-connect/`), readable by you only; `--home <folder>`
+or `MERCURIUS_CONNECT_HOME` puts them, `policy.json` and `actions.log` elsewhere. A proxy is taken from `HTTPS_PROXY`
+or `--proxy`.
+
+For a program that runs the client (the desktop client of Mercurius does), `--events` writes one JSON object per line
+to stdout — `state`, `ready`, `exec`, `file`, `screen`, `net`, `refused`, `paused`, `error`, `notice` — and the text
+for you to stderr. The protocol of these lines is in [BRIEF.md](BRIEF.md).
 
 ## Keep it running, update, remove
 
 ```
-mercurius-connect autostart on [--screen]   # start at each login of your user (off by default)
+mercurius-connect autostart on [--screen] [--dir <folder>]   # start at each login of your user (off by default)
 mercurius-connect autostart status
 mercurius-connect autostart off
 mercurius-connect update                    # install the version your agent names
 ```
 
 Autostart is a systemd user service on Linux, a launchd agent on macOS and the Run key of your user on Windows; only
-this command turns it on, never the agent. `update` downloads the binary of this system from the releases of
+this command turns it on, never the agent. It remembers the working folder (the current one, or `--dir`).
+`update` downloads the binary of this system from the releases of
 `opencck/mercurius-connect`, checks its SHA-256 against the one your agent names (and the build attestation when
 `gh` is installed), and only then replaces the file; an older version needs `--force`. Nothing updates by itself.
 

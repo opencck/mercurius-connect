@@ -40,10 +40,14 @@ func (e *Exec) netDial(ctx context.Context, s *protocol.Session, params json.Raw
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad stream"}
 	}
 	target := net.JoinHostPort(visible(p.Host), fmt.Sprint(p.Port))
+	if err := e.held("net"); err != nil {
+		_ = st.Reset(ctx, "refused")
+		return nil, err
+	}
 	if e.rulesErr != nil {
 		_ = st.Reset(ctx, "refused")
 		e.tell(Event{Done: true, Line: "connect " + target + " refused: policy.json network is broken"})
-		return nil, &protocol.RPCError{Code: CodeRefused, Message: "policy.json network is broken: " + e.rulesErr.Error()}
+		return nil, e.refuse("net", "policy.json network is broken: "+e.rulesErr.Error())
 	}
 	select {
 	case e.conns <- struct{}{}:
@@ -60,16 +64,18 @@ func (e *Exec) netDial(ctx context.Context, s *protocol.Session, params json.Raw
 		var refused *shell.Refused
 		if errors.As(err, &refused) {
 			e.tell(Event{Done: true, Line: "connect " + target + " refused: " + refused.Reason})
-			return nil, &protocol.RPCError{Code: CodeRefused, Message: refused.Reason}
+			return nil, e.refuse("net", refused.Reason)
 		}
 		e.tell(Event{Done: true, Line: "connect " + target + " failed"})
-		return nil, &protocol.RPCError{Code: CodeRefused, Message: "the connection did not open"}
+		return nil, e.refuse("net", "the connection did not open")
 	}
+	e.notify("net", map[string]any{"phase": "open", "host": p.Host, "port": p.Port, "bytes": nil})
 	bg := context.WithoutCancel(ctx)
 	go func() {
 		defer release()
 		up, down := carry(bg, conn, st)
 		e.tell(Event{Done: true, Line: fmt.Sprintf("closed %s: %d bytes out, %d in", target, up, down)})
+		e.notify("net", map[string]any{"phase": "close", "host": p.Host, "port": p.Port, "bytes": up + down})
 	}()
 	return map[string]any{}, nil
 }
