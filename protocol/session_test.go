@@ -3,6 +3,7 @@ package protocol
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,7 +27,9 @@ type memConn struct {
 	code      atomic.Int32
 	reason    atomic.Value
 	dataSent  atomic.Int64
-	onBinary  func(payload int)
+	// credit granted by this side, counted before the frame leaves: the other side can spend it only after
+	creditSent atomic.Int64
+	onBinary   func(payload int)
 }
 
 func memPair() (*memConn, *memConn) {
@@ -56,6 +59,9 @@ func (c *memConn) WriteText(ctx context.Context, b []byte) error {
 }
 
 func (c *memConn) WriteBinary(ctx context.Context, b []byte) error {
+	if b[0] == TypeCredit && len(b) == HeaderSize+4 {
+		c.creditSent.Add(int64(binary.BigEndian.Uint32(b[HeaderSize:])))
+	}
 	if b[0] == TypeData && b[1]&FlagRst == 0 {
 		c.dataSent.Add(int64(len(b) - HeaderSize))
 		if c.onBinary != nil {
@@ -147,10 +153,11 @@ func TestRequestBothWays(t *testing.T) {
 func TestStreamWindow(t *testing.T) {
 	pol := testPolicy()
 	p := newPair(t, pol, echoHandler, echoHandler)
-	var consumed atomic.Int64
+	// the sender never has more out than the window plus the credit the reader already granted (the reader grants it
+	// inside Read, so what the test counts after Read would lag by one chunk)
 	var over atomic.Int64
 	p.ca.onBinary = func(int) {
-		if inFlight := p.ca.dataSent.Load() - consumed.Load(); inFlight > int64(pol.Window) {
+		if inFlight := p.ca.dataSent.Load() - p.cb.creditSent.Load(); inFlight > int64(pol.Window) {
 			over.Store(inFlight)
 		}
 	}
@@ -179,7 +186,6 @@ func TestStreamWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 		got.Write(chunk)
-		consumed.Add(int64(len(chunk)))
 		time.Sleep(50 * time.Microsecond)
 	}
 	if !bytes.Equal(got.Bytes(), payload) {
