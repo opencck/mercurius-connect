@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/opencck/mercurius-connect/files"
 	"github.com/opencck/mercurius-connect/network"
 	"github.com/opencck/mercurius-connect/protocol"
 	"github.com/opencck/mercurius-connect/shell"
@@ -120,7 +121,7 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	out = append(out, "files")
+	out = append(out, "files", "changes")
 	if len(e.rules) > 0 {
 		out = append(out, "net")
 	}
@@ -153,6 +154,10 @@ func (e *Exec) run(ctx context.Context, params json.RawMessage) (any, error) {
 	}
 	e.notify("exec", map[string]any{"phase": "start", "id": id, "shell": r.Shell, "cwd": cwd,
 		"command": visible(shell.Mask(r.Command)), "exit": nil, "ms": 0})
+	var watch *files.Watch
+	if r.Changes && r.Cwd != nil {
+		watch = files.NewWatch(e.Policy, *r.Cwd)
+	}
 	res, err := shell.Run(ctx, r, e.Policy)
 	ended := func(exit *int, ms int64) {
 		var code any
@@ -180,7 +185,13 @@ func (e *Exec) run(ctx context.Context, params json.RawMessage) (any, error) {
 	}
 	e.tell(Event{Done: true, Line: outcome(res)})
 	ended(res.Exit, res.Ms)
-	return res, nil
+	return execResult{res, watch.Changes()}, nil
+}
+
+// execResult is the result of a command with the files it changed, when the server asked for them.
+type execResult struct {
+	shell.Result
+	Changes []files.Change `json:"changes,omitempty"`
 }
 
 // describe is the line a person reads before a command runs: the shell, the folder, the masked command, the names of

@@ -33,7 +33,7 @@ func TestExecRunsUnderThePolicyAndTellsWhatHappened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, ok := res.(shell.Result)
+	r, ok := res.(execResult)
 	if !ok || !strings.Contains(r.Stdout, "hi") {
 		t.Fatalf("%#v", res)
 	}

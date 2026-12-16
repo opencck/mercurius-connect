@@ -45,6 +45,8 @@ type Request struct {
 	Stdin   *string           `json:"stdin,omitempty"`
 	Timeout int               `json:"timeout"`
 	Output  int               `json:"output"`
+	// Changes asks to tell the files the command changes in its folder (files.Watch).
+	Changes bool `json:"changes,omitempty"`
 }
 
 // Result is what came of it. Exit is nil when the command was ended before it exited by itself.
