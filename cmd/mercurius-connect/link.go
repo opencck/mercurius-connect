@@ -295,9 +295,18 @@ func (r *runner) serve(ctx context.Context, ex *client.Exec, cmds <-chan string)
 					ex.SetPaused(true)
 				case "resume":
 					ex.SetPaused(false)
-				case "screen-off", "stop":
+				case "screen-off":
 					if !ex.StopScreen() {
 						r.o.say("The screen is not shared.")
+					}
+				case "audio-off":
+					if !ex.StopAudio() {
+						r.o.say("The microphone is not shared.")
+					}
+				case "stop":
+					screenOff, audioOff := ex.StopScreen(), ex.StopAudio()
+					if !screenOff && !audioOff {
+						r.o.say("Neither the screen nor the microphone is shared.")
 					}
 				case "reload":
 					next, ok := r.reload(ex)
@@ -313,7 +322,7 @@ func (r *runner) serve(ctx context.Context, ex *client.Exec, cmds <-chan string)
 					if len(word) > 40 {
 						word = word[:40]
 					}
-					r.o.sayf("Unknown command %q: type quit, pause, resume, reload or screen-off.", word)
+					r.o.sayf("Unknown command %q: type quit, pause, resume, reload, screen-off or audio-off.", word)
 				}
 			}
 		}

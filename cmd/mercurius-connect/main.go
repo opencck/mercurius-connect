@@ -23,6 +23,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/opencck/mercurius-connect/audio"
 	"github.com/opencck/mercurius-connect/autostart"
 	"github.com/opencck/mercurius-connect/client"
 	"github.com/opencck/mercurius-connect/device"
@@ -43,18 +44,19 @@ const usage = `mercurius-connect connects this machine to your Mercurius agent.
       delete the key of this machine; the agent can no longer use it
   mercurius-connect update [--force] [--proxy URL]
       install the version the agent named (SHA-256 checked; older only with --force)
-  mercurius-connect autostart on [--screen] [--dir DIR] [--proxy URL] | off | status
+  mercurius-connect autostart on [--screen] [--audio] [--dir DIR] [--proxy URL] | off | status
       start this client when you log in (off by default; only you can turn it on)
   mercurius-connect version
 
-Add --screen to join or run to let the agent see the screen and use the mouse and keyboard.
+Add --screen to join or run to let the agent see the screen and use the mouse and keyboard,
+--audio to let it record the microphone (each recording is printed here).
 --dir is the working folder of the agent here; without it, the folder the client is started in.
 
 Anywhere on the line:
   --home DIR   the folder of the key, settings, policy.json and actions.log (or MERCURIUS_CONNECT_HOME)
   --events     one JSON event a line on stdout for a program; the text for you goes to stderr
 
-While connected, type a word and Enter: quit, pause, resume, reload, screen-off (stop).
+While connected, type a word and Enter: quit, pause, resume, reload, screen-off, audio-off (stop: both).
 `
 
 type settings struct {
@@ -83,7 +85,7 @@ func loadSettings(dir string) (settings, error) {
 
 type joinFlags struct {
 	server, instanceKey, code, proxy, dir string
-	yes, screen                           bool
+	yes, screen, audio                    bool
 }
 
 var fingerprintForm = regexp.MustCompile(`^SHA256:[0-9a-f]{64}$`)
@@ -100,6 +102,7 @@ func parseJoin(args []string) (joinFlags, error) {
 	fs.StringVar(&f.dir, "dir", "", "the working folder of the agent here (default: the current folder)")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask before connecting")
 	fs.BoolVar(&f.screen, "screen", false, "let the agent see the screen and use the mouse and keyboard")
+	fs.BoolVar(&f.audio, "audio", false, "let the agent record the microphone")
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
@@ -223,7 +226,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		ex := prepare(dir, work, f.screen)
+		ex := prepare(dir, work, f.screen, f.audio)
 		if !f.yes && !client.Confirm(os.Stdin, out.human, f.server, f.instanceKey, ex.Capabilities()) {
 			out.say("Not connected.")
 			return
@@ -242,6 +245,7 @@ func main() {
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
 		proxy := fs.String("proxy", "", "proxy for the connection")
 		screenFlag := fs.Bool("screen", false, "let the agent see the screen and use the mouse and keyboard")
+		audioFlag := fs.Bool("audio", false, "let the agent record the microphone")
 		dirFlag := fs.String("dir", "", "the working folder of the agent here (default: the current folder)")
 		_ = fs.Parse(args[1:])
 		s, err := loadSettings(dir)
@@ -256,7 +260,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		ex := prepare(dir, work, *screenFlag)
+		ex := prepare(dir, work, *screenFlag, *audioFlag)
 		r := &runner{o: out, dir: dir, work: work, s: s, k: k, proxy: *proxy, log: log}
 		finish(r.serve(ctx, ex, readCommands(os.Stdin)))
 	case "update":
@@ -294,8 +298,9 @@ func main() {
 	}
 }
 
-// prepare reads the policy of this run and opens the screen for --screen; what changed is said before the link.
-func prepare(dir, work string, screenOn bool) *client.Exec {
+// prepare reads the policy of this run and opens the screen for --screen and the microphone for --audio; what changed
+// is said before the link.
+func prepare(dir, work string, screenOn, audioOn bool) *client.Exec {
 	p, notes, err := loadPolicy(dir, work)
 	if err != nil {
 		fail(err)
@@ -305,6 +310,7 @@ func prepare(dir, work string, screenOn bool) *client.Exec {
 	}
 	ex := newExec(dir, p, out)
 	shareScreen(ex, screenOn)
+	shareAudio(ex, audioOn)
 	return ex
 }
 
@@ -319,10 +325,13 @@ func finish(err error) {
 
 // autostartArgs is the command the system starts at login: the working folder always explicit (a service starts
 // elsewhere), the folder of the client when it is not the default.
-func autostartArgs(screenOn bool, proxy, work, home string) []string {
+func autostartArgs(screenOn, audioOn bool, proxy, work, home string) []string {
 	run := []string{"run", "--dir", work}
 	if screenOn {
 		run = append(run, "--screen")
+	}
+	if audioOn {
+		run = append(run, "--audio")
 	}
 	if proxy != "" {
 		run = append(run, "--proxy", proxy)
@@ -336,12 +345,13 @@ func autostartArgs(screenOn bool, proxy, work, home string) []string {
 // autostartCommand turns the start at login on or off, or says its state; only this local command does it.
 func autostartCommand(g globals, dir string, args []string) {
 	if len(args) == 0 {
-		fail(errors.New("autostart on [--screen] [--dir DIR] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--audio] [--dir DIR] [--proxy URL] | off | status"))
 	}
 	switch args[0] {
 	case "on":
 		fs := flag.NewFlagSet("autostart on", flag.ExitOnError)
 		screenOn := fs.Bool("screen", false, "share the screen at each login")
+		audioOn := fs.Bool("audio", false, "share the microphone at each login")
 		proxy := fs.String("proxy", "", "proxy for the connection")
 		dirFlag := fs.String("dir", "", "the working folder of the agent here (default: the current folder)")
 		_ = fs.Parse(args[1:])
@@ -362,7 +372,7 @@ func autostartCommand(g globals, dir string, args []string) {
 		if g.home != "" || os.Getenv(homeEnv) != "" {
 			home = dir
 		}
-		where, err := autostart.Enable(exe, autostartArgs(*screenOn, *proxy, work, home))
+		where, err := autostart.Enable(exe, autostartArgs(*screenOn, *audioOn, *proxy, work, home))
 		if err != nil {
 			fail(err)
 		}
@@ -370,6 +380,9 @@ func autostartCommand(g globals, dir string, args []string) {
 		out.say("Working folder:", work)
 		if *screenOn {
 			out.say("The SCREEN is shared at each login: the agent may see it and use the mouse and keyboard. Turn it off with: mercurius-connect autostart off")
+		}
+		if *audioOn {
+			out.say("The MICROPHONE is shared at each login: the agent may record it. Turn it off with: mercurius-connect autostart off")
 		}
 	case "off":
 		if err := autostart.Disable(); err != nil {
@@ -386,8 +399,11 @@ func autostartCommand(g globals, dir string, args []string) {
 		if strings.Contains(cmd, "--screen") {
 			out.say("The screen is shared at each login.")
 		}
+		if strings.Contains(cmd, "--audio") {
+			out.say("The microphone is shared at each login.")
+		}
 	default:
-		fail(errors.New("autostart on [--screen] [--dir DIR] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--audio] [--dir DIR] [--proxy URL] | off | status"))
 	}
 }
 
@@ -403,6 +419,20 @@ func shareScreen(ex *client.Exec, on bool) {
 	}
 	ex.EnableScreen(d)
 	out.say("The screen is shared: the agent may see it and use the mouse and keyboard; every action is printed here. Type stop and Enter to end the sharing.")
+}
+
+// shareAudio finds a way to record the microphone for --audio; a system without one says why and goes on without it.
+func shareAudio(ex *client.Exec, on bool) {
+	if !on {
+		return
+	}
+	mic, err := audio.Open()
+	if err != nil {
+		out.say("The microphone is not shared:", err)
+		return
+	}
+	ex.EnableAudio(mic)
+	out.sayf("The microphone is shared (%s): the agent may record it; every recording is printed here. Type audio-off and Enter to end the sharing.", mic.Name())
 }
 
 func fail(err error) {

@@ -283,12 +283,12 @@ func TestHelloKeepsWithinTheHandshakeLimit(t *testing.T) {
 }
 
 func TestAutostartRemembersTheFolders(t *testing.T) {
-	args := autostartArgs(true, "", "/work", "/keys")
-	want := "run --dir /work --screen --home /keys"
+	args := autostartArgs(true, true, "", "/work", "/keys")
+	want := "run --dir /work --screen --audio --home /keys"
 	if strings.Join(args, " ") != want {
 		t.Fatalf("%v", args)
 	}
-	if got := strings.Join(autostartArgs(false, "http://p", "/w", ""), " "); got != "run --dir /w --proxy http://p" {
+	if got := strings.Join(autostartArgs(false, false, "http://p", "/w", ""), " "); got != "run --dir /w --proxy http://p" {
 		t.Fatalf("%v", got)
 	}
 }

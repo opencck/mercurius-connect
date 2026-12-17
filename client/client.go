@@ -118,6 +118,10 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.screenAct(params)
 			}
+		case "audio.record":
+			if ex != nil {
+				return ex.audioRecord(ctx, s, params)
+			}
 		}
 		return nil, protocol.ErrMethodNotFound
 	}

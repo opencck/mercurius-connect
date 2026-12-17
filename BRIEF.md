@@ -171,6 +171,18 @@ XTEST; macOS и Wayland — нет); иначе отказ `-32010`, и в `hell
   действие за раз; каждое печатается и пишется в `actions.log`; при первом — строка «агент работает с экраном»;
   `stop` и Enter в терминале выключает экран до перезапуска.
 
+### Метод звука
+
+Звук есть, только если клиент запущен с флагом `--audio` и нашёл, чем записать микрофон по умолчанию: Windows —
+`waveIn` из `winmm.dll` через `syscall`; Linux — `arecord` или `parecord`; macOS — `ffmpeg` или `rec` (sox), в том
+числе из `/opt/homebrew/bin` и `/usr/local/bin`, которых нет в пути приложения с рабочего стола. Иначе отказ
+`-32010`, и в `hello` нет `audio`. Пакет `audio`, сборка без cgo.
+
+- `audio.record` `{"stream","seconds"}` → `{"seconds","size","sha256"}`: запись 1–120 секунд, WAV PCM 16 бит, моно,
+  16 кГц; данные — в поток после ответа. Одна запись за раз (вторая — `-32005`). Каждая печатается в начале и в конце
+  с уровнем (пик и RMS в dBFS) и пишется в `actions.log`; `audio-off` (или `stop`) и Enter выключает звук до
+  перезапуска.
+
 ### Метод сети
 
 - `net.dial` `{"host","port","stream"}` → `{}`: устройство проверяет направление по списку `network` локальной
@@ -207,15 +219,16 @@ XTEST; macOS и Wayland — нет); иначе отказ `-32010`, и в `hell
   - `file` `{"phase":"start|end","op":"list|read|write","path","size":int|null,"ok"}`;
   - `screen` `{"phase":"start|act|stop","action":"shot|<действие>|stop"}` — `start` при первом обращении к экрану за
     запуск, `stop` при выключении экрана;
+  - `audio` `{"phase":"start|done|stop","seconds"}` — начало и конец записи, `stop` при выключении звука;
   - `net` `{"phase":"open|close","host","port","bytes":int|null}`;
-  - `refused` `{"what":"exec|file|screen|net","reason":"<сообщение -32010>"}`;
+  - `refused` `{"what":"exec|file|screen|audio|net","reason":"<сообщение -32010>"}`;
   - `paused` `{"paused":true|false}`; `error` `{"message"}`; `notice` `{"message"}` — новая версия, рабочий каталог
     добавлен к `files`, отброшенные строки политики.
 - **Команды stdin** — слово в строке, с `--events` и без: `quit` — закрыть связь кодом 1000 и выйти с 0 (мягкая
   остановка, работает и в Windows, где консольной программе сигнал не послать); `pause` — отказывать во всех запросах
   `-32010` «paused by the person on this machine», связь остаётся (`ping` отвечает); `resume` — снять паузу;
   `reload` — перечитать `policy.json` и переподключиться, чтобы сервер увидел новые возможности (битый файл — политика
-  прежняя, без переподключения); `screen-off` и `stop` — выключить экран. Пауза и экран переживают `reload`.
+  прежняя, без переподключения); `screen-off` — выключить экран, `audio-off` — звук, `stop` — оба. Пауза, экран и звук переживают `reload`.
 - **`--home <каталог>`** (или `MERCURIUS_CONNECT_HOME`) — каталог `device.key`, `config.json`, `policy.json`,
   `actions.log`, `release.json`. Клиент для рабочего стола держит свой каталог, и клиент, поставленный вручную,
   сохраняет свой ключ. `autostart on` с ним пишет `--home` в команду запуска.
@@ -228,7 +241,7 @@ XTEST; macOS и Wayland — нет); иначе отказ `-32010`, и в `hell
 
 ## Автозапуск и обновление
 
-- `autostart on [--screen] [--dir DIR] [--proxy URL] | off | status` — только локальная команда пользователя: служба systemd
+- `autostart on [--screen] [--audio] [--dir DIR] [--proxy URL] | off | status` — только локальная команда пользователя: служба systemd
   пользователя (`~/.config/systemd/user/mercurius-connect.service`), агент launchd
   (`~/Library/LaunchAgents/com.github.opencck.mercurius-connect.plist`), значение `HKCU\…\Run` (через `reg.exe`).
   По умолчанию выключен; сервер его не включает.

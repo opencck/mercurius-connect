@@ -52,6 +52,8 @@ type Exec struct {
 	rulesErr error
 	// the screen, when the client started with --screen
 	screen *screenState
+	// the microphone, when the client started with --audio
+	audio *audioState
 	// paused by the person at the machine: every request is refused, the link stays
 	paused *atomic.Bool
 	// notify gives a program the same events as lines of JSON (--events)
@@ -127,6 +129,9 @@ func (e *Exec) Capabilities() []string {
 	}
 	if e.screen != nil && !e.screen.off.Load() {
 		out = append(out, "screen")
+	}
+	if e.audio != nil && !e.audio.off.Load() {
+		out = append(out, "audio")
 	}
 	return out
 }
