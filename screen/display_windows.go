@@ -120,15 +120,17 @@ func (windows) Capture(r image.Rectangle) (*image.RGBA, error) {
 	}
 	defer pDeleteObject.Call(bmp)
 	old, _, _ := pSelectObject.Call(mem, bmp)
-	defer pSelectObject.Call(mem, old)
-	if ok, _, err := pBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), screen, uintptr(r.Min.X), uintptr(r.Min.Y), srcCopy|captureBlt); ok == 0 {
-		return nil, fmt.Errorf("the screen was not copied: %v", err)
+	ok, _, err := pBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), screen, uintptr(r.Min.X), uintptr(r.Min.Y), srcCopy|captureBlt)
+	// GetDIBits must not read a bitmap still selected into a device context: done so, it failed now and then
+	pSelectObject.Call(mem, old)
+	if ok == 0 {
+		return nil, fmt.Errorf("the screen was not copied (is the screen locked or the remote desktop window minimized?): %v", err)
 	}
 	hdr := bitmapInfoHeader{width: int32(w), height: -int32(h), planes: 1, bits: 32, compression: dibRGB}
 	hdr.size = uint32(unsafe.Sizeof(hdr))
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	if n, _, _ := pGetDIBits.Call(mem, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&hdr)), dibRGB); n == 0 {
-		return nil, errors.New("the pixels were not read")
+	if n, _, _ := pGetDIBits.Call(screen, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&hdr)), dibRGB); n == 0 {
+		return nil, errors.New("the pixels were not read (is the screen locked or the remote desktop window minimized?)")
 	}
 	for i := 0; i < len(img.Pix); i += 4 { // BGRA → RGBA
 		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
