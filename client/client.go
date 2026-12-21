@@ -48,6 +48,8 @@ type Config struct {
 	Proxy string
 	// OnReady is told about each successful handshake.
 	OnReady func(device.Ready)
+	// OnSession runs beside each session after ready, until the session ends; nil — nothing runs.
+	OnSession func(ctx context.Context, s *protocol.Session)
 	// OnState is told how the link goes: connecting, online, pending, offline (detail — why), refused (detail — the
 	// code of the server's denial or the reason); nil — nobody listens.
 	OnState func(state, detail string)
@@ -121,6 +123,10 @@ func Handler(ex *Exec) protocol.Handler {
 		case "audio.record":
 			if ex != nil {
 				return ex.audioRecord(ctx, s, params)
+			}
+		case "skills.list":
+			if ex != nil {
+				return ex.skillsList(ctx, params)
 			}
 		}
 		return nil, protocol.ErrMethodNotFound
@@ -240,6 +246,18 @@ func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, 
 	c.SetReadLimit(int64(max(protocol.MaxText, protocol.HeaderSize+pol.Frame)))
 	sess := protocol.NewSession(conn, pol, h)
 	go keepAlive(ctx, c, sess, pol, log)
+	if cfg.OnSession != nil {
+		sctx, stop := context.WithCancel(ctx)
+		defer stop()
+		go func() {
+			select {
+			case <-sess.Done():
+				stop()
+			case <-sctx.Done():
+			}
+		}()
+		go cfg.OnSession(sctx, sess)
+	}
 	return sess.Run(ctx)
 }
 

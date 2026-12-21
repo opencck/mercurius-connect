@@ -20,6 +20,7 @@ import (
 
 	"github.com/opencck/mercurius-connect/client"
 	"github.com/opencck/mercurius-connect/device"
+	"github.com/opencck/mercurius-connect/protocol"
 	"github.com/opencck/mercurius-connect/release"
 	"github.com/opencck/mercurius-connect/shell"
 )
@@ -352,6 +353,12 @@ func (r *runner) connect(ctx context.Context, ex *client.Exec) error {
 		r.o.notice(n)
 	}
 	cfg := client.Config{Server: r.s.Server, InstanceKey: r.s.InstanceKey, Key: r.k, Proxy: r.proxy, Hello: hello,
+		// spec: brief/skills-mcp.md#раскрытие-по-проводу — the server hears when the skills of a folder change
+		OnSession: func(ctx context.Context, s *protocol.Session) {
+			ex.WatchSkills(ctx, func(dir string) {
+				_ = s.Notify(ctx, client.SkillsChanged, map[string]string{"dir": dir})
+			})
+		},
 		OnState: func(state, detail string) {
 			r.o.event("state", map[string]any{"state": state, "detail": detail})
 		},

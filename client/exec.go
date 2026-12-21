@@ -42,8 +42,10 @@ const PausedReason = "paused by the person on this machine"
 // spec: brief/connections.md#команды-на-машине
 type Exec struct {
 	Policy shell.Policy
-	tell   func(Event)
-	slots  chan struct{}
+	// Work is the working folder of the client: the server may ask the skills of it and of the folders of projects
+	Work  string
+	tell  func(Event)
+	slots chan struct{}
 	// transfers of files at once
 	transfers chan struct{}
 	// connections through the network of the machine at once, and the directions allowed
@@ -123,7 +125,7 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	out = append(out, "files", "changes")
+	out = append(out, "files", "changes", "skills")
 	if len(e.rules) > 0 {
 		out = append(out, "net")
 	}

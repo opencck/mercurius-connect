@@ -309,6 +309,7 @@ func prepare(dir, work string, screenOn, audioOn bool) *client.Exec {
 		out.notice(n)
 	}
 	ex := newExec(dir, p, out)
+	ex.Work = work
 	shareScreen(ex, screenOn)
 	shareAudio(ex, audioOn)
 	return ex
