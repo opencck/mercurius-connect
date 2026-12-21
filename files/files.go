@@ -173,6 +173,29 @@ func Open(ctx context.Context, p shell.Policy, path string, max int64) (*Outgoin
 	return &Outgoing{f: f, Size: n, Sum: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
+// OpenPlain is Open for a path that must be the file itself: no link anywhere on the way, so a link planted in a
+// cloned folder (a skill's file pointing at a secret) cannot send another file under an innocent name.
+//
+// spec: brief/skills-mcp.md#раскрытие-по-проводу
+func OpenPlain(ctx context.Context, p shell.Policy, path string, max int64) (*Outgoing, error) {
+	if err := spelled(path); err != nil {
+		return nil, err
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, refused("no such file or folder")
+	}
+	asked := filepath.Clean(path)
+	same := real == asked
+	if runtime.GOOS == "windows" {
+		same = strings.EqualFold(real, asked)
+	}
+	if !same {
+		return nil, refused("the path goes through a link")
+	}
+	return Open(ctx, p, path, max)
+}
+
 // Send copies the file into w, exactly Size bytes: a file that changed after Open shows as a wrong sum on the other
 // side. It closes the file.
 func (o *Outgoing) Send(ctx context.Context, w io.Writer) error {
@@ -285,6 +308,14 @@ func makeDirs(p shell.Policy, dir string) error {
 	for i := len(missing) - 1; i >= 0; i-- {
 		if err := os.Mkdir(missing[i], 0o755); err != nil && !os.IsExist(err) {
 			return refused("the folder cannot be made")
+		}
+		// a folder on the way swapped for a link meanwhile: the next one is not made through it
+		made, err := filepath.EvalSymlinks(missing[i])
+		if err != nil {
+			return refused("the folder cannot be made")
+		}
+		if err := within(p, made); err != nil {
+			return err
 		}
 	}
 	return nil

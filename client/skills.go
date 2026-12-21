@@ -92,17 +92,22 @@ func (e *Exec) watchSkills(ctx context.Context, every time.Duration, changed fun
 	}
 	t := time.NewTicker(every)
 	defer t.Stop()
+	held := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 			if e.paused.Load() {
+				held = true
 				continue
 			}
+			// a list asked while paused was refused: every folder is told once the pause ends
+			resumed := held
+			held = false
 			for _, dir := range e.skillFolders() {
 				now := files.SkillsPrint(dir)
-				if old, ok := seen[dir]; ok && old == now {
+				if old, ok := seen[dir]; ok && old == now && !resumed {
 					continue
 				}
 				seen[dir] = now

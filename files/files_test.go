@@ -150,3 +150,23 @@ func TestWriteMakesTheMissingFoldersOnlyWhenAsked(t *testing.T) {
 		t.Fatal("a folder outside the allowed folders exists")
 	}
 }
+
+func TestOpenPlainRefusesALinkOnTheWay(t *testing.T) {
+	p, root := policy(t)
+	secret := filepath.Join(root, "secret.env")
+	if err := os.WriteFile(secret, []byte("TOKEN=x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "ref.md")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	if _, err := OpenPlain(context.Background(), p, link, 0); err == nil {
+		t.Fatal("a link was read as a plain file")
+	}
+	o, err := OpenPlain(context.Background(), p, secret, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Close()
+}

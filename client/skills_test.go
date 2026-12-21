@@ -103,4 +103,12 @@ func TestWatchSkillsTellsAChangedFolder(t *testing.T) {
 	if told.Load() != 1 {
 		t.Fatal("told while paused")
 	}
+	ex.SetPaused(false)
+	deadline = time.Now().Add(2 * time.Second)
+	for told.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if told.Load() < 2 {
+		t.Fatal("not told after the pause")
+	}
 }

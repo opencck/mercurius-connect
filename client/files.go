@@ -83,6 +83,8 @@ func (e *Exec) fileRead(ctx context.Context, s *protocol.Session, params json.Ra
 		Path   string `json:"path"`
 		Stream uint32 `json:"stream"`
 		Max    int64  `json:"max"`
+		// Plain refuses a path with a link anywhere on the way (the files of a skill)
+		Plain bool `json:"plain"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -102,7 +104,11 @@ func (e *Exec) fileRead(ctx context.Context, s *protocol.Session, params json.Ra
 	}
 	e.tell(Event{Line: "send file " + visible(p.Path)})
 	e.fileEvent("start", "read", p.Path, nil, true)
-	out, err := files.Open(ctx, e.Policy, p.Path, p.Max)
+	open := files.Open
+	if p.Plain {
+		open = files.OpenPlain
+	}
+	out, err := open(ctx, e.Policy, p.Path, p.Max)
 	if err != nil {
 		release()
 		_ = st.Reset(ctx, "refused")
