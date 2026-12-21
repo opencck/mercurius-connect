@@ -208,13 +208,19 @@ type Incoming struct {
 }
 
 // Prepare checks where a file goes before any byte comes: inside the allowed folders, not through a link, not over an
-// existing file without overwrite (Б27).
-func Prepare(p shell.Policy, path string, size int64, sum string, overwrite bool) (*Incoming, error) {
+// existing file without overwrite (Б27). With dirs the missing folders on the way are made — only below a folder that
+// exists, is not a link and lies inside the allowed folders.
+func Prepare(p shell.Policy, path string, size int64, sum string, overwrite bool, dirs ...bool) (*Incoming, error) {
 	if err := spelled(path); err != nil {
 		return nil, err
 	}
 	if size < 0 || len(sum) != 64 {
 		return nil, refused("a bad size or sum")
+	}
+	if len(dirs) > 0 && dirs[0] {
+		if err := makeDirs(p, filepath.Dir(path)); err != nil {
+			return nil, err
+		}
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
@@ -239,6 +245,49 @@ func Prepare(p shell.Policy, path string, size int64, sum string, overwrite bool
 		return nil, refused("the folder cannot be written")
 	}
 	return &Incoming{tmp: tmp, target: target, size: size, sum: strings.ToLower(sum)}, nil
+}
+
+// maxNewDirs a write may make on its way.
+const maxNewDirs = 8
+
+// makeDirs makes the folders of dir that are missing: the nearest one that exists must be a real folder inside the
+// allowed folders, and no more than maxNewDirs are made.
+//
+// spec: brief/skills-mcp.md#запись-скиллов-на-машину — a new skill folder is made by the write of its first file
+func makeDirs(p shell.Policy, dir string) error {
+	var missing []string
+	at := filepath.Clean(dir)
+	for {
+		st, err := os.Lstat(at)
+		if err == nil {
+			if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+				return refused("a folder on the way is not a folder")
+			}
+			break
+		}
+		if !os.IsNotExist(err) {
+			return refused("the folder cannot be read")
+		}
+		missing = append(missing, at)
+		parent := filepath.Dir(at)
+		if parent == at || len(missing) > maxNewDirs {
+			return refused("too many folders to make")
+		}
+		at = parent
+	}
+	real, err := filepath.EvalSymlinks(at)
+	if err != nil {
+		return refused("the folder does not exist")
+	}
+	if err := within(p, real); err != nil {
+		return err
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := os.Mkdir(missing[i], 0o755); err != nil && !os.IsExist(err) {
+			return refused("the folder cannot be made")
+		}
+	}
+	return nil
 }
 
 // Receive writes r into the temporary file and renames it over the target only when the size and the sum match; it

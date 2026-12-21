@@ -122,3 +122,31 @@ func TestListNamesTheEntries(t *testing.T) {
 		t.Fatalf("%+v", entries)
 	}
 }
+
+func TestWriteMakesTheMissingFoldersOnlyWhenAsked(t *testing.T) {
+	p, root := policy(t)
+	data := []byte("---\nname: lint\n---\n")
+	path := filepath.Join(root, ".mercurius", "skills", "lint", "SKILL.md")
+	in, err := Prepare(p, path, int64(len(data)), sum(data), false)
+	if err == nil {
+		in.Drop()
+		t.Fatal("a missing folder was made without dirs")
+	}
+	in, err = Prepare(p, path, int64(len(data)), sum(data), false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Receive(context.Background(), bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(data) {
+		t.Fatalf("%q", got)
+	}
+	outside := filepath.Join(t.TempDir(), "a", "b.txt")
+	if _, err := Prepare(p, outside, 1, sum([]byte("x")), false, true); err == nil {
+		t.Fatal("folders were made outside the allowed folders")
+	}
+	if _, err := os.Stat(filepath.Dir(outside)); err == nil {
+		t.Fatal("a folder outside the allowed folders exists")
+	}
+}

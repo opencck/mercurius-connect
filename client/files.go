@@ -134,6 +134,8 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 		Size      int64  `json:"size"`
 		Sha256    string `json:"sha256"`
 		Overwrite bool   `json:"overwrite"`
+		// Dirs makes the missing folders on the way (a new skill folder)
+		Dirs bool `json:"dirs"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -153,7 +155,7 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 	}
 	e.tell(Event{Line: fmt.Sprintf("receive file %s (%d bytes)", visible(p.Path), p.Size)})
 	e.fileEvent("start", "write", p.Path, p.Size, true)
-	in, err := files.Prepare(e.Policy, p.Path, p.Size, p.Sha256, p.Overwrite)
+	in, err := files.Prepare(e.Policy, p.Path, p.Size, p.Sha256, p.Overwrite, p.Dirs)
 	if err != nil {
 		release()
 		_ = st.Reset(ctx, "refused")
