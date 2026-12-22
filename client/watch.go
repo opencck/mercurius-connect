@@ -168,6 +168,14 @@ func (e *Exec) begin(ctx context.Context, s *protocol.Session, st *protocol.Stre
 		_ = st.Reset(ctx, "busy")
 		return nil, nil, &protocol.RPCError{Code: CodeBusy, Message: fmt.Sprintf("%d people already watch here", MaxWatch)}
 	}
+	// turned off or paused while the first picture was taken: that end did not see this view
+	if e.watch.off.Load() || e.paused.Load() {
+		end(nil)
+		stop()
+		e.watch.remove(id)
+		_ = st.Reset(ctx, "refused")
+		return nil, nil, e.refuse("watch", "the person on this machine stopped it")
+	}
 	name := viewer(who)
 	what := map[string]string{"screen": "the screen", "audio": "the sound"}[kind]
 	if source != "" {

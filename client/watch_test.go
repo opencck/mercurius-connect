@@ -210,6 +210,30 @@ func TestThePersonEndsEveryViewAndNoMoreStart(t *testing.T) {
 	}
 }
 
+// stopping is a display whose capture lets the person turn the sharing off meanwhile.
+type stopping struct {
+	twoScreens
+	stop func()
+}
+
+func (d *stopping) Capture(r image.Rectangle) (*image.RGBA, error) {
+	d.stop()
+	return d.twoScreens.Capture(r)
+}
+
+func TestTurnedOffWhileTheFirstPictureIsTaken(t *testing.T) {
+	d := &stopping{}
+	w := watchSessions(t, func(e *Exec) {
+		d.stop = func() { e.StopWatch() }
+		e.EnableWatch(d)
+	})
+	ctx := short(t)
+	_, _ = w.server.OpenStream(1)
+	if err := w.server.Request(ctx, "watch.screen", map[string]any{"stream": 1, "side": 400, "fps": 1, "viewer": "V"}, nil); err == nil {
+		t.Fatal("shown after the person turned it off")
+	}
+}
+
 func TestAPauseEndsTheViews(t *testing.T) {
 	w := watchSessions(t, func(e *Exec) { e.EnableWatch(&twoScreens{}) })
 	ctx := short(t)

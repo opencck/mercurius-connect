@@ -46,6 +46,10 @@ const (
 // com is a COM object: a pointer to its table of methods.
 type com struct{ methods *[32]uintptr }
 
+// call runs a method. What the arguments point to is kept off the stack and alive while it runs: the conversions to
+// uintptr stand in the call itself, as the rules of unsafe ask.
+//
+//go:uintptrescapes
 func (o *com) call(what string, method int, args ...uintptr) error {
 	r, _, _ := syscall.SyscallN(o.methods[method], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
 	if int32(r) < 0 {
@@ -59,8 +63,6 @@ func (o *com) release() {
 		syscall.SyscallN(o.methods[2], uintptr(unsafe.Pointer(o)))
 	}
 }
-
-func ptr[T any](p *T) uintptr { return uintptr(unsafe.Pointer(p)) }
 
 // OpenLive are the live sounds of this machine: those whose default device is there when the client starts.
 func OpenLive() Live {
@@ -90,10 +92,10 @@ func hasDevice(flow uintptr) bool {
 
 // openDevice is the default device of a direction; the caller releases both, whatever the error.
 func openDevice(flow uintptr) (enum, device *com, err error) {
-	if r, _, _ := pCoCreateInstance.Call(ptr(&clsidEnumerator), 0, 1, ptr(&iidEnumerator), ptr(&enum)); int32(r) < 0 {
+	if r, _, _ := pCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidEnumerator)), 0, 1, uintptr(unsafe.Pointer(&iidEnumerator)), uintptr(unsafe.Pointer(&enum))); int32(r) < 0 {
 		return nil, nil, fmt.Errorf("the sound devices: 0x%08X", uint32(r))
 	}
-	err = enum.call("the default sound device", 4, flow, 0, ptr(&device))
+	err = enum.call("the default sound device", 4, flow, 0, uintptr(unsafe.Pointer(&device)))
 	return enum, device, err
 }
 
@@ -136,7 +138,7 @@ func readDevice(ctx context.Context, flow uintptr, push func([]byte)) error {
 	if err != nil {
 		return err
 	}
-	if err := device.call("the sound client", 3, ptr(&iidAudioClient), 1, 0, ptr(&client)); err != nil {
+	if err := device.call("the sound client", 3, uintptr(unsafe.Pointer(&iidAudioClient)), 1, 0, uintptr(unsafe.Pointer(&client))); err != nil {
 		return err
 	}
 	wf := &waveFormat{formatTag: 1, channels: 1, samplesPerSec: SampleRate, avgBytesPerSec: BytesPerSecond, blockAlign: 2, bitsPerSample: 16}
@@ -144,10 +146,10 @@ func readDevice(ctx context.Context, flow uintptr, push func([]byte)) error {
 	if flow == render {
 		flags |= streamLoopback
 	}
-	if err := client.call("the sound format", 3, 0, flags, hundredNanoSecond/2, 0, ptr(wf), 0); err != nil {
+	if err := client.call("the sound format", 3, 0, flags, hundredNanoSecond/2, 0, uintptr(unsafe.Pointer(wf)), 0); err != nil {
 		return err
 	}
-	if err := client.call("the sound reader", 14, ptr(&iidCapture), ptr(&reader)); err != nil {
+	if err := client.call("the sound reader", 14, uintptr(unsafe.Pointer(&iidCapture)), uintptr(unsafe.Pointer(&reader))); err != nil {
 		return err
 	}
 	if err := client.call("the start of the sound", 10); err != nil {
@@ -164,7 +166,7 @@ func readDevice(ctx context.Context, flow uintptr, push func([]byte)) error {
 		}
 		for {
 			var next uint32
-			if err := reader.call("the next sound", 5, ptr(&next)); err != nil {
+			if err := reader.call("the next sound", 5, uintptr(unsafe.Pointer(&next))); err != nil {
 				return err
 			}
 			if next == 0 {
@@ -172,7 +174,7 @@ func readDevice(ctx context.Context, flow uintptr, push func([]byte)) error {
 			}
 			var data *byte
 			var frames, state uint32
-			if err := reader.call("the sound", 3, ptr(&data), ptr(&frames), ptr(&state), 0, 0); err != nil {
+			if err := reader.call("the sound", 3, uintptr(unsafe.Pointer(&data)), uintptr(unsafe.Pointer(&frames)), uintptr(unsafe.Pointer(&state)), 0, 0); err != nil {
 				return err
 			}
 			if frames > 0 {
