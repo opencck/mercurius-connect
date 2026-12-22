@@ -355,6 +355,12 @@ func (r *runner) connect(ctx context.Context, ex *client.Exec) error {
 	cfg := client.Config{Server: r.s.Server, InstanceKey: r.s.InstanceKey, Key: r.k, Proxy: r.proxy, Hello: hello,
 		// spec: brief/skills-mcp.md#раскрытие-по-проводу — the server hears when the skills of a folder change
 		OnSession: func(ctx context.Context, s *protocol.Session) {
+			// spec: brief/skills-mcp.md#mcp-машины — and when the .mcp.json of a folder changes; the processes of the
+			//       entries end with the link
+			go ex.WatchMCP(ctx, func(dir string) {
+				_ = s.Notify(ctx, client.MCPChanged, map[string]string{"dir": dir})
+			})
+			defer ex.EndMCP()
 			ex.WatchSkills(ctx, func(dir string) {
 				_ = s.Notify(ctx, client.SkillsChanged, map[string]string{"dir": dir})
 			})

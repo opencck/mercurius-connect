@@ -48,6 +48,15 @@ type Exec struct {
 	// neither listed nor watched. The switch is the consent; the server does not change it.
 	// spec: brief/skills-mcp.md#согласие-и-проверка
 	NoSkills bool
+	// NoMCP — the person turned the MCP entries of the folders off (--no-mcp): mcp is not named, nothing is listed,
+	// started or asked. The switch is the consent; the server does not change it.
+	// spec: brief/skills-mcp.md#согласие-и-что-видит-сервер
+	NoMCP bool
+	// MCPKey makes the print of an entry: it stays on this machine, so the server cannot try values against a print
+	MCPKey []byte
+	// processes of MCP entries at once, and the ones running now (a pause ends them)
+	mcpSlots chan struct{}
+	mcp      *mcpRunning
 	tell     func(Event)
 	slots    chan struct{}
 	// transfers of files at once
@@ -74,6 +83,7 @@ func NewExec(p shell.Policy, tell func(Event)) *Exec {
 	rules, err := network.Parse(p.Network)
 	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers),
 		conns: make(chan struct{}, MaxConns), rules: rules, rulesErr: err, paused: &atomic.Bool{},
+		mcpSlots: make(chan struct{}, MaxMCP), mcp: &mcpRunning{trees: map[*shell.Tree]struct{}{}},
 		notify: func(string, map[string]any) {}}
 }
 
@@ -99,6 +109,8 @@ func (e *Exec) SetPaused(on bool) {
 		return
 	}
 	if on {
+		// a pause holds everything: the processes of MCP entries end, the next request after it starts them again
+		e.mcp.endAll()
 		e.tell(Event{Done: true, Line: "PAUSED: every request of the agent is refused until you type resume"})
 	} else {
 		e.tell(Event{Done: true, Line: "RESUMED: the agent's requests are served again"})
@@ -132,6 +144,9 @@ func (e *Exec) Capabilities() []string {
 	out = append(out, "files", "changes")
 	if !e.NoSkills {
 		out = append(out, "skills")
+	}
+	if !e.NoMCP {
+		out = append(out, "mcp")
 	}
 	if len(e.rules) > 0 {
 		out = append(out, "net")

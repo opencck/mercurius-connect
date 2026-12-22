@@ -179,6 +179,32 @@ SHA-256, DER в base64.
   `autostart on` их выключает — `skills` в `hello` нет, `skills.list` — отказ `-32010`, папки не смотрятся. Сервер
   выключатель не меняет; клиент старше `v0.6.0` называет `skills` всегда, и сервер его скиллы не берёт.
 
+### Методы MCP
+
+Записи MCP машины — `.mcp.json` (формат Claude Code, `mcpServers`) в рабочем каталоге и в каталогах проектов
+([спецификация](https://github.com/opencck/mercurius/blob/master/brief/skills-mcp.md#mcp-машины)). С `v0.6.0`.
+
+- `mcp.list` `{"dir"}` → `{"servers":[{"name","kind":"stdio|url","command","args","env","headers","url","disabled",
+  "sha256"}],"cut"}`. `dir` — как у `skills.list`. Файл — обычный, не ссылка, до 256 КиБ, до 32 записей по имени
+  `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`; запись, которую не запустить (нет команды, плохой адрес, слишком большая), не
+  входит, `cut`. **Значений нет:** из `env` и `headers` — только имена, из `url` — схема, хост и порт. `sha256` — HMAC
+  всей записи (без `disabled`) ключом `mcp.key` рядом с ключом машины, который не уходит: по нему значение не
+  подобрать.
+- `mcp.open` `{"dir","name","sha256","stream"}` → `{}`: запись `stdio` с этим отпечатком (иной — отказ «запись
+  изменилась»), не `disabled`. Клиент сам читает файл и запускает команду с аргументами в папке файла; окружение —
+  безопасная часть окружения сеанса (как `_build_safe_env` Hermes) и `env` записи. stdin и stdout — в поток, строки
+  JSON-RPC; процесс и всё, что он запустил, кончаются с потоком, паузой, концом связи. Конец — уведомление `mcp.exit`
+  `{"dir","name","exit","stderr"}` (хвост stderr до 2000 байт после маскирования). До 8 процессов (сверх — `-32011`).
+- `mcp.request` `{"dir","name","sha256","stream","method":"POST|GET|DELETE","headers","body"}` →
+  `{"status","headers":{"Content-Type","Mcp-Session-Id"}}`, тело — в поток (до 32 МиБ): запись `url`. Адрес и заголовки
+  записи — с машины; от сервера — только заголовки протокола (`Accept`, `Content-Type`, `Mcp-Session-Id`,
+  `Mcp-Protocol-Version`, `Last-Event-Id`). Направление — только из списка `network` политики, без перенаправлений;
+  соединения считаются вместе с `net.dial`.
+- **Уведомление `mcp.changed`** `{"dir"}` — `.mcp.json` папки появился, ушёл или изменился (опрос раз в 15 с, на паузе
+  молчит).
+- **Выключатель — согласие:** открыты по умолчанию, `--no-mcp` у `join`, `run`, `autostart on` выключает — `mcp` в
+  `hello` нет, методы отказывают, папки не смотрятся. События для программы — `mcp` `{"phase":"list|start|end",…}`.
+
 ### Методы экрана
 
 Экран есть, только если клиент запущен с флагом `--screen` (Windows через `syscall`, Linux X11 через чистый Go и
@@ -247,7 +273,8 @@ XTEST; macOS и Wayland — нет); иначе отказ `-32010`, и в `hell
   - `audio` `{"phase":"start|done|stop","seconds"}` — начало и конец записи, `stop` при выключении звука;
   - `net` `{"phase":"open|close","host","port","bytes":int|null}`;
   - `skills` `{"dir","count","cut"}` — сервер получил список скиллов папки;
-  - `refused` `{"what":"exec|file|screen|audio|net|skills","reason":"<сообщение -32010>"}`;
+  - `mcp` `{"phase":"list|start|end","dir","name","count","command","exit"}`;
+  - `refused` `{"what":"exec|file|screen|audio|net|skills|mcp","reason":"<сообщение -32010>"}`;
   - `paused` `{"paused":true|false}`; `error` `{"message"}`; `notice` `{"message"}` — новая версия, рабочий каталог
     добавлен к `files`, отброшенные строки политики.
 - **Команды stdin** — слово в строке, с `--events` и без: `quit` — закрыть связь кодом 1000 и выйти с 0 (мягкая
@@ -267,7 +294,7 @@ XTEST; macOS и Wayland — нет); иначе отказ `-32010`, и в `hell
 
 ## Автозапуск и обновление
 
-- `autostart on [--screen] [--audio] [--no-skills] [--dir DIR] [--proxy URL] | off | status` — только локальная команда пользователя: служба systemd
+- `autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status` — только локальная команда пользователя: служба systemd
   пользователя (`~/.config/systemd/user/mercurius-connect.service`), агент launchd
   (`~/Library/LaunchAgents/com.github.opencck.mercurius-connect.plist`), значение `HKCU\…\Run` (через `reg.exe`).
   По умолчанию выключен; сервер его не включает.

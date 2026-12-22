@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -36,15 +37,15 @@ var version = "dev"
 
 const usage = `mercurius-connect connects this machine to your Mercurius agent.
 
-  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--dir DIR] [--no-skills] [--proxy URL]
+  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--dir DIR] [--no-skills] [--no-mcp] [--proxy URL]
       first connection, with the command the agent sent you
-  mercurius-connect run [--dir DIR] [--no-skills] [--proxy URL]
+  mercurius-connect run [--dir DIR] [--no-skills] [--no-mcp] [--proxy URL]
       connect again with the saved server and key
   mercurius-connect forget
       delete the key of this machine; the agent can no longer use it
   mercurius-connect update [--force] [--proxy URL]
       install the version the agent named (SHA-256 checked; older only with --force)
-  mercurius-connect autostart on [--screen] [--audio] [--no-skills] [--dir DIR] [--proxy URL] | off | status
+  mercurius-connect autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status
       start this client when you log in (off by default; only you can turn it on)
   mercurius-connect version
 
@@ -52,7 +53,8 @@ Add --screen to join or run to let the agent see the screen and use the mouse an
 --audio to let it record the microphone (each recording is printed here).
 --dir is the working folder of the agent here; without it, the folder the client is started in.
 The agent uses the skills in .mercurius/skills of the working folder and of the folders of projects;
---no-skills turns that off.
+--no-skills turns that off. It uses the MCP entries of .mcp.json there too (each process is printed here);
+--no-mcp turns that off.
 
 Anywhere on the line:
   --home DIR   the folder of the key, settings, policy.json and actions.log (or MERCURIUS_CONNECT_HOME)
@@ -94,7 +96,7 @@ type joinFlags struct {
 // shares is what the person lets the agent use here beyond commands and files: the screen and the microphone are off
 // unless asked for, the skills of the folders are on unless turned off.
 type shares struct {
-	screen, audio, noSkills bool
+	screen, audio, noSkills, noMCP bool
 }
 
 // shareFlags adds the flags of what is shared to a set of flags.
@@ -102,6 +104,7 @@ func shareFlags(fs *flag.FlagSet, s *shares) {
 	fs.BoolVar(&s.screen, "screen", false, "let the agent see the screen and use the mouse and keyboard")
 	fs.BoolVar(&s.audio, "audio", false, "let the agent record the microphone")
 	fs.BoolVar(&s.noSkills, "no-skills", false, "do not give the agent the skills in .mercurius/skills of the folders")
+	fs.BoolVar(&s.noMCP, "no-mcp", false, "do not give the agent the MCP entries of .mcp.json of the folders")
 }
 
 var fingerprintForm = regexp.MustCompile(`^SHA256:[0-9a-f]{64}$`)
@@ -329,9 +332,35 @@ func prepare(dir, work string, sh shares) *client.Exec {
 	if sh.noSkills {
 		out.say("The skills of the folders are not given to the agent (--no-skills).")
 	}
+	ex.NoMCP = sh.noMCP
+	if sh.noMCP {
+		out.say("The MCP entries of the folders are not given to the agent (--no-mcp).")
+	} else {
+		key, err := mcpKey(dir)
+		if err != nil {
+			fail(err)
+		}
+		ex.MCPKey = key
+	}
 	shareScreen(ex, sh.screen)
 	shareAudio(ex, sh.audio)
 	return ex
+}
+
+// mcpKey is the key of the prints of MCP entries: made once, kept beside the key of the machine, never sent.
+func mcpKey(dir string) ([]byte, error) {
+	path := filepath.Join(dir, "mcp.key")
+	if b, err := os.ReadFile(path); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	return b, os.WriteFile(path, b, 0o600)
 }
 
 // finish ends join and run: quit and Ctrl+C stop with 0, a refusal of the server with 1.
@@ -356,6 +385,9 @@ func autostartArgs(sh shares, proxy, work, home string) []string {
 	if sh.noSkills {
 		run = append(run, "--no-skills")
 	}
+	if sh.noMCP {
+		run = append(run, "--no-mcp")
+	}
 	if proxy != "" {
 		run = append(run, "--proxy", proxy)
 	}
@@ -368,7 +400,7 @@ func autostartArgs(sh shares, proxy, work, home string) []string {
 // autostartCommand turns the start at login on or off, or says its state; only this local command does it.
 func autostartCommand(g globals, dir string, args []string) {
 	if len(args) == 0 {
-		fail(errors.New("autostart on [--screen] [--audio] [--no-skills] [--dir DIR] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status"))
 	}
 	switch args[0] {
 	case "on":
@@ -428,8 +460,11 @@ func autostartCommand(g globals, dir string, args []string) {
 		if strings.Contains(cmd, "--no-skills") {
 			out.say("The skills of the folders are not given to the agent.")
 		}
+		if strings.Contains(cmd, "--no-mcp") {
+			out.say("The MCP entries of the folders are not given to the agent.")
+		}
 	default:
-		fail(errors.New("autostart on [--screen] [--audio] [--no-skills] [--dir DIR] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status"))
 	}
 }
 

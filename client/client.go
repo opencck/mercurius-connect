@@ -128,6 +128,18 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.skillsList(ctx, params)
 			}
+		case "mcp.list":
+			if ex != nil {
+				return ex.mcpList(params)
+			}
+		case "mcp.open":
+			if ex != nil {
+				return ex.mcpOpen(ctx, s, params)
+			}
+		case "mcp.request":
+			if ex != nil {
+				return ex.mcpRequest(ctx, s, params)
+			}
 		}
 		return nil, protocol.ErrMethodNotFound
 	}
