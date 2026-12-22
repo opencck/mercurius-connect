@@ -304,10 +304,14 @@ func (r *runner) serve(ctx context.Context, ex *client.Exec, cmds <-chan string)
 					if !ex.StopAudio() {
 						r.o.say("The microphone is not shared.")
 					}
+				case "watch-off":
+					if !ex.StopWatch() {
+						r.o.say("The live screen and sound are not shared.")
+					}
 				case "stop":
-					screenOff, audioOff := ex.StopScreen(), ex.StopAudio()
-					if !screenOff && !audioOff {
-						r.o.say("Neither the screen nor the microphone is shared.")
+					screenOff, audioOff, watchOff := ex.StopScreen(), ex.StopAudio(), ex.StopWatch()
+					if !screenOff && !audioOff && !watchOff {
+						r.o.say("Neither the screen nor the sound is shared.")
 					}
 				case "reload":
 					next, ok := r.reload(ex)
@@ -323,7 +327,7 @@ func (r *runner) serve(ctx context.Context, ex *client.Exec, cmds <-chan string)
 					if len(word) > 40 {
 						word = word[:40]
 					}
-					r.o.sayf("Unknown command %q: type quit, pause, resume, reload, screen-off or audio-off.", word)
+					r.o.sayf("Unknown command %q: type quit, pause, resume, reload, screen-off, audio-off or watch-off.", word)
 				}
 			}
 		}
@@ -361,6 +365,7 @@ func (r *runner) connect(ctx context.Context, ex *client.Exec) error {
 				_ = s.Notify(ctx, client.MCPChanged, map[string]string{"dir": dir})
 			})
 			defer ex.EndMCP()
+			defer ex.EndWatch("the link ended")
 			ex.WatchSkills(ctx, func(dir string) {
 				_ = s.Notify(ctx, client.SkillsChanged, map[string]string{"dir": dir})
 			})

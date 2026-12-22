@@ -124,6 +124,18 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.audioRecord(ctx, s, params)
 			}
+		case "watch.displays":
+			if ex != nil {
+				return ex.watchDisplays(params)
+			}
+		case "watch.screen":
+			if ex != nil {
+				return ex.watchScreen(ctx, s, params)
+			}
+		case "watch.audio":
+			if ex != nil {
+				return ex.watchAudio(ctx, s, params)
+			}
 		case "skills.list":
 			if ex != nil {
 				return ex.skillsList(ctx, params)

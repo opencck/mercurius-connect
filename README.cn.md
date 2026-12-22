@@ -40,6 +40,8 @@ mercurius-connect version
 
 使用 `--screen`（用于 `join` 或 `run`）时，智能体还可以查看屏幕并使用鼠标和键盘（Windows 和 Linux X11）：每个操作都会打印出来，输入 `stop` 并回车即可结束共享。不加此参数时，屏幕永远不会共享。
 
+人们可以实时查看这台机器，与智能体分开：`--watch` 显示屏幕（任意显示器），`--listen` 提供麦克风，`--audio-system` 提供电脑正在播放的声音（Windows；Linux 需要 `parecord`）。谁在观看会在开始和结束时打印出来；输入 `watch-off` 并回车即可结束。不加这些参数时，没有人能实时看到或听到任何内容。
+
 使用 `--audio` 时，智能体可以录制麦克风，每次 1 到 120 秒（Windows 原生支持；Linux 需要 `arecord` 或 `parecord`；macOS 需要 `ffmpeg` 或 sox 的 `rec`）：每次录音都会连同音量一起打印出来，输入 `audio-off` 并回车即可结束共享（`stop` 同时结束屏幕和麦克风）。不加此参数时，麦克风永远不会被录制。
 
 智能体会使用工作目录和项目目录中 `.mercurius/skills` 里的技能；`--no-skills` 可将其关闭。它还会使用那里 `.mcp.json`（Claude Code 格式）中的 MCP 条目：客户端自行运行每个条目并打印出来，变量和请求头的值不会离开本机，带地址的条目只能访问网络列表中的方向。`--no-mcp` 可将其关闭。
@@ -53,7 +55,7 @@ mercurius-connect version
 ## 保持运行、更新、移除
 
 ```
-mercurius-connect autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir <文件夹>]   # 每次你的用户登录时启动（默认关闭）
+mercurius-connect autostart on [--screen] [--audio] [--watch] [--listen] [--audio-system] [--no-skills] [--no-mcp] [--dir <文件夹>]   # 每次你的用户登录时启动（默认关闭）
 mercurius-connect autostart status
 mercurius-connect autostart off
 mercurius-connect update                    # 安装智能体指定的版本

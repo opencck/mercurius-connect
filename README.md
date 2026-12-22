@@ -51,6 +51,10 @@ With `--screen` (on `join` or `run`) the agent may also see the screen and use t
 Linux X11): every action is printed, and typing `stop` and Enter ends the sharing. Without the flag the screen is
 never shared.
 
+People may look at this machine live, apart from the agent: `--watch` shows the screen (any monitor), `--listen` gives
+the microphone, `--audio-system` what the computer plays (Windows; Linux with `parecord`). Who watches is printed when
+it starts and ends; type `watch-off` and Enter to end it. Without these flags nobody sees or hears anything live.
+
 With `--audio` the agent may record the microphone, 1 to 120 seconds at a time (Windows natively; Linux with
 `arecord` or `parecord`; macOS with `ffmpeg` or sox `rec`): every recording is printed with its level, and typing
 `audio-off` and Enter ends the sharing (`stop` ends both). Without the flag the microphone is never recorded.
@@ -75,7 +79,7 @@ for you to stderr. The protocol of these lines is in [BRIEF.md](BRIEF.md).
 ## Keep it running, update, remove
 
 ```
-mercurius-connect autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir <folder>]   # start at each login of your user (off by default)
+mercurius-connect autostart on [--screen] [--audio] [--watch] [--listen] [--audio-system] [--no-skills] [--no-mcp] [--dir <folder>]   # start at each login of your user (off by default)
 mercurius-connect autostart status
 mercurius-connect autostart off
 mercurius-connect update                    # install the version your agent names

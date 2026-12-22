@@ -45,12 +45,14 @@ const usage = `mercurius-connect connects this machine to your Mercurius agent.
       delete the key of this machine; the agent can no longer use it
   mercurius-connect update [--force] [--proxy URL]
       install the version the agent named (SHA-256 checked; older only with --force)
-  mercurius-connect autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status
+  mercurius-connect autostart on [--screen] [--audio] [--watch] [--listen] [--audio-system] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status
       start this client when you log in (off by default; only you can turn it on)
   mercurius-connect version
 
 Add --screen to join or run to let the agent see the screen and use the mouse and keyboard,
 --audio to let it record the microphone (each recording is printed here).
+Add --watch to let people the agent allows see the screen live, --listen to let them hear the microphone
+live, --audio-system to let them hear what this computer plays; each time is printed here with who it is.
 --dir is the working folder of the agent here; without it, the folder the client is started in.
 The agent uses the skills in .mercurius/skills of the working folder and of the folders of projects;
 --no-skills turns that off. It uses the MCP entries of .mcp.json there too (each process is printed here);
@@ -60,7 +62,7 @@ Anywhere on the line:
   --home DIR   the folder of the key, settings, policy.json and actions.log (or MERCURIUS_CONNECT_HOME)
   --events     one JSON event a line on stdout for a program; the text for you goes to stderr
 
-While connected, type a word and Enter: quit, pause, resume, reload, screen-off, audio-off (stop: both).
+While connected, type a word and Enter: quit, pause, resume, reload, screen-off, audio-off, watch-off (stop: all three).
 `
 
 type settings struct {
@@ -97,12 +99,17 @@ type joinFlags struct {
 // unless asked for, the skills of the folders are on unless turned off.
 type shares struct {
 	screen, audio, noSkills, noMCP bool
+	// for people, apart from the agent: the screen live, the microphone live, the sound of the system live
+	watch, listen, system bool
 }
 
 // shareFlags adds the flags of what is shared to a set of flags.
 func shareFlags(fs *flag.FlagSet, s *shares) {
 	fs.BoolVar(&s.screen, "screen", false, "let the agent see the screen and use the mouse and keyboard")
 	fs.BoolVar(&s.audio, "audio", false, "let the agent record the microphone")
+	fs.BoolVar(&s.watch, "watch", false, "let people see the screen live")
+	fs.BoolVar(&s.listen, "listen", false, "let people hear the microphone live")
+	fs.BoolVar(&s.system, "audio-system", false, "let people hear what this computer plays live")
 	fs.BoolVar(&s.noSkills, "no-skills", false, "do not give the agent the skills in .mercurius/skills of the folders")
 	fs.BoolVar(&s.noMCP, "no-mcp", false, "do not give the agent the MCP entries of .mcp.json of the folders")
 }
@@ -344,6 +351,7 @@ func prepare(dir, work string, sh shares) *client.Exec {
 	}
 	shareScreen(ex, sh.screen)
 	shareAudio(ex, sh.audio)
+	shareLive(ex, sh)
 	return ex
 }
 
@@ -382,6 +390,15 @@ func autostartArgs(sh shares, proxy, work, home string) []string {
 	if sh.audio {
 		run = append(run, "--audio")
 	}
+	if sh.watch {
+		run = append(run, "--watch")
+	}
+	if sh.listen {
+		run = append(run, "--listen")
+	}
+	if sh.system {
+		run = append(run, "--audio-system")
+	}
 	if sh.noSkills {
 		run = append(run, "--no-skills")
 	}
@@ -400,7 +417,7 @@ func autostartArgs(sh shares, proxy, work, home string) []string {
 // autostartCommand turns the start at login on or off, or says its state; only this local command does it.
 func autostartCommand(g globals, dir string, args []string) {
 	if len(args) == 0 {
-		fail(errors.New("autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--audio] [--watch] [--listen] [--audio-system] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status"))
 	}
 	switch args[0] {
 	case "on":
@@ -464,7 +481,7 @@ func autostartCommand(g globals, dir string, args []string) {
 			out.say("The MCP entries of the folders are not given to the agent.")
 		}
 	default:
-		fail(errors.New("autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--audio] [--watch] [--listen] [--audio-system] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status"))
 	}
 }
 
@@ -494,6 +511,41 @@ func shareAudio(ex *client.Exec, on bool) {
 	}
 	ex.EnableAudio(mic)
 	out.sayf("The microphone is shared (%s): the agent may record it; every recording is printed here. Type audio-off and Enter to end the sharing.", mic.Name())
+}
+
+// shareLive shows the screen and the sound of this machine live to people, for --watch, --listen and --audio-system; what
+// this system does not have is said and left out.
+//
+// spec: brief/connections.md#живой-экран-и-звук
+func shareLive(ex *client.Exec, sh shares) {
+	if sh.watch {
+		if d, err := screen.Open(); err != nil {
+			out.say("The screen is not shown live:", err)
+		} else {
+			ex.EnableWatch(d)
+			out.say("People the agent allows may see the screen live; who watches is printed here. Type watch-off and Enter to end it.")
+		}
+	}
+	if !sh.listen && !sh.system {
+		return
+	}
+	live := audio.OpenLive()
+	var sounds []string
+	for _, s := range live.Sources() {
+		if (s == audio.Mic && sh.listen) || (s == audio.System && sh.system) || (s == audio.Both && sh.listen && sh.system) {
+			sounds = append(sounds, s)
+		}
+	}
+	if sh.listen && live.Taps[audio.Mic] == nil {
+		out.say("The microphone is not given live: nothing here records it.")
+	}
+	if sh.system && live.Taps[audio.System] == nil {
+		out.say("The sound of the system is not given live: this system has no way to it.")
+	}
+	if len(sounds) > 0 {
+		ex.EnableListen(live, sounds)
+		out.sayf("People the agent allows may hear live: %s; who listens is printed here. Type watch-off and Enter to end it.", strings.Join(sounds, ", "))
+	}
 }
 
 func fail(err error) {

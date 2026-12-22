@@ -205,6 +205,25 @@ SHA-256, DER в base64.
 - **Выключатель — согласие:** открыты по умолчанию, `--no-mcp` у `join`, `run`, `autostart on` выключает — `mcp` в
   `hello` нет, методы отказывают, папки не смотрятся. События для программы — `mcp` `{"phase":"list|start|end",…}`.
 
+### Методы живого просмотра
+
+Экран и звук людям — отдельно от экрана и микрофона для агента: флаги `--watch` (экран), `--listen` (микрофон),
+`--audio-system` (звук системы); требования — [живой экран и звук](../../brief/connections.md#живой-экран-и-звук).
+Возможности в `hello`: `watch`, `listen:mic`, `listen:system`, `listen:both` — только то, что есть на машине.
+
+- `watch.displays {}` → `{displays: [{n, w, h, primary}]}` — экраны с 1, первый — основной (`EnumDisplayMonitors`,
+  Xinerama). Номер понимают и `screen.shot`, `screen.act` (`display`; нет его — основной, как раньше).
+- `watch.screen {stream, display, side, fps, viewer}` → `{width, height}`, затем кадры в поток, открытый сервером:
+  4 байта длины, по 2 байта ширины и высоты, JPEG (качество 60). До 5 кадров в секунду, длинная сторона до 1920;
+  кадр без изменений не шлётся; медленный читатель получает меньше кадров, а не старые.
+- `watch.audio {stream, source, viewer}` → `{}`, затем s16le моно 16 кГц кусками по 100 мс по часам: тишина идёт, и
+  когда ничего не играет. Источники сводит клиент (`audio.Live`). Windows — WASAPI через `syscall` (loopback устройства
+  вывода), Linux — `arecord`, `parecord` и монитор вывода; на macOS — только микрофон.
+- Поток закрыт сервером, пауза, `watch-off`, `stop`, конец связи или 31 минута — просмотр кончен; клиент сообщает
+  `watch.ended {stream, why}`. Одновременно до 3 просмотров экрана и до 3 звука, больше — `-32011`.
+- Начало и конец — строка в терминале и `actions.log` с именем зрителя (до 64 знаков, без управляющих) и событие
+  `watch {phase: start|end|off, id, kind, source, viewer}` в `--events`.
+
 ### Методы экрана
 
 Экран есть, только если клиент запущен с флагом `--screen` (Windows через `syscall`, Linux X11 через чистый Go и
@@ -294,7 +313,7 @@ XTEST; macOS и Wayland — нет); иначе отказ `-32010`, и в `hell
 
 ## Автозапуск и обновление
 
-- `autostart on [--screen] [--audio] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status` — только локальная команда пользователя: служба systemd
+- `autostart on [--screen] [--audio] [--watch] [--listen] [--audio-system] [--no-skills] [--no-mcp] [--dir DIR] [--proxy URL] | off | status` — только локальная команда пользователя: служба systemd
   пользователя (`~/.config/systemd/user/mercurius-connect.service`), агент launchd
   (`~/Library/LaunchAgents/com.github.opencck.mercurius-connect.plist`), значение `HKCU\…\Run` (через `reg.exe`).
   По умолчанию выключен; сервер его не включает.

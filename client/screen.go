@@ -104,6 +104,8 @@ func (e *Exec) screenShot(ctx context.Context, s *protocol.Session, params json.
 	var p struct {
 		Stream  uint32 `json:"stream"`
 		MaxSide int    `json:"max_side"`
+		// Display is a monitor counted from 1; absent — the primary one, as before
+		Display int `json:"display,omitempty"`
 		Zoom    *struct {
 			Space spaceParams `json:"space"`
 			Box   []int       `json:"box"`
@@ -124,6 +126,11 @@ func (e *Exec) screenShot(ctx context.Context, s *protocol.Session, params json.
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	maxSide := min(max(p.MaxSide, 200), MaxShotSide)
+	display, ok := screen.On(sc.display, p.Display)
+	if !ok {
+		_ = st.Reset(ctx, "refused")
+		return nil, e.refuse("screen", "no such screen on this machine")
+	}
 	var r *image.Rectangle
 	what := "screenshot"
 	if p.Zoom != nil {
@@ -132,14 +139,14 @@ func (e *Exec) screenShot(ctx context.Context, s *protocol.Session, params json.
 			_ = st.Reset(ctx, "refused")
 			return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad zoom"}
 		}
-		w, h := sc.display.Size()
+		w, h := display.Size()
 		x1, y1 := screen.Map(sp, w, h, p.Zoom.Box[0], p.Zoom.Box[1])
 		x2, y2 := screen.Map(sp, w, h, p.Zoom.Box[2], p.Zoom.Box[3])
 		rr := image.Rect(x1, y1, x2+1, y2+1)
 		r = &rr
 		what = fmt.Sprintf("zoom %d,%d-%d,%d", x1, y1, x2, y2)
 	}
-	shot, err := screen.Take(sc.display, maxSide, r)
+	shot, err := screen.Take(display, maxSide, r)
 	if err != nil {
 		_ = st.Reset(ctx, "failed")
 		e.tell(Event{Done: true, Line: "SCREEN: " + what + " failed"})
@@ -167,17 +174,18 @@ func (e *Exec) screenShot(ctx context.Context, s *protocol.Session, params json.
 // screenAct does one thing on the screen; coordinates are in pixels of the shot named by space.
 func (e *Exec) screenAct(params json.RawMessage) (any, error) {
 	var p struct {
-		Action string      `json:"action"`
-		X      int         `json:"x"`
-		Y      int         `json:"y"`
-		X2     int         `json:"x2"`
-		Y2     int         `json:"y2"`
-		Button string      `json:"button"`
-		Text   string      `json:"text"`
-		Keys   string      `json:"keys"`
-		DX     int         `json:"dx"`
-		DY     int         `json:"dy"`
-		Space  spaceParams `json:"space"`
+		Action  string      `json:"action"`
+		X       int         `json:"x"`
+		Y       int         `json:"y"`
+		X2      int         `json:"x2"`
+		Y2      int         `json:"y2"`
+		Button  string      `json:"button"`
+		Text    string      `json:"text"`
+		Keys    string      `json:"keys"`
+		DX      int         `json:"dx"`
+		DY      int         `json:"dy"`
+		Display int         `json:"display,omitempty"`
+		Space   spaceParams `json:"space"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -192,6 +200,10 @@ func (e *Exec) screenAct(params json.RawMessage) (any, error) {
 	sp, err := p.Space.space()
 	if err != nil && p.Action != "type" && p.Action != "key" {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: err.Error()}
+	}
+	display, ok := screen.On(sc.display, p.Display)
+	if !ok {
+		return nil, e.refuse("screen", "no such screen on this machine")
 	}
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -211,7 +223,7 @@ func (e *Exec) screenAct(params json.RawMessage) (any, error) {
 	}
 	e.tell(Event{Line: line})
 	a := screen.Action{Kind: p.Action, X: p.X, Y: p.Y, X2: p.X2, Y2: p.Y2, Button: p.Button, Text: p.Text, Keys: p.Keys, DX: p.DX, DY: p.DY, Space: sp}
-	if err := screen.Do(sc.display, a); err != nil {
+	if err := screen.Do(display, a); err != nil {
 		e.tell(Event{Done: true, Line: line + " refused: " + err.Error()})
 		return nil, e.refuse("screen", err.Error())
 	}

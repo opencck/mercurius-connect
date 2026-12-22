@@ -69,6 +69,8 @@ type Exec struct {
 	screen *screenState
 	// the microphone, when the client started with --audio
 	audio *audioState
+	// the live screen and sound for people, when the client started with --watch or --listen
+	watch *watchState
 	// paused by the person at the machine: every request is refused, the link stays
 	paused *atomic.Bool
 	// notify gives a program the same events as lines of JSON (--events)
@@ -111,6 +113,7 @@ func (e *Exec) SetPaused(on bool) {
 	if on {
 		// a pause holds everything: the processes of MCP entries end, the next request after it starts them again
 		e.mcp.endAll()
+		e.EndWatch(PausedReason)
 		e.tell(Event{Done: true, Line: "PAUSED: every request of the agent is refused until you type resume"})
 	} else {
 		e.tell(Event{Done: true, Line: "RESUMED: the agent's requests are served again"})
@@ -156,6 +159,14 @@ func (e *Exec) Capabilities() []string {
 	}
 	if e.audio != nil && !e.audio.off.Load() {
 		out = append(out, "audio")
+	}
+	if w := e.watch; w != nil && !w.off.Load() {
+		if w.display != nil {
+			out = append(out, "watch")
+		}
+		for _, s := range w.sounds {
+			out = append(out, "listen:"+s)
+		}
 	}
 	return out
 }
