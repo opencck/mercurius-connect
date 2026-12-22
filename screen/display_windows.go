@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"runtime"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -29,13 +30,13 @@ var (
 	pSetCursorPos                  = user32.NewProc("SetCursorPos")
 	pSendInput                     = user32.NewProc("SendInput")
 
-	pCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
-	pCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
-	pSelectObject           = gdi32.NewProc("SelectObject")
-	pBitBlt                 = gdi32.NewProc("BitBlt")
-	pGetDIBits              = gdi32.NewProc("GetDIBits")
-	pDeleteObject           = gdi32.NewProc("DeleteObject")
-	pDeleteDC               = gdi32.NewProc("DeleteDC")
+	pCreateCompatibleDC = gdi32.NewProc("CreateCompatibleDC")
+	pCreateDIBSection   = gdi32.NewProc("CreateDIBSection")
+	pGdiFlush           = gdi32.NewProc("GdiFlush")
+	pSelectObject       = gdi32.NewProc("SelectObject")
+	pBitBlt             = gdi32.NewProc("BitBlt")
+	pDeleteObject       = gdi32.NewProc("DeleteObject")
+	pDeleteDC           = gdi32.NewProc("DeleteDC")
 )
 
 const (
@@ -102,36 +103,46 @@ func (windows) Size() (int, int) {
 	return int(w), int(h)
 }
 
+// Capture copies a part of the screen into a bitmap whose pixels the system itself allocated (a DIB section), then into
+// Go memory. GetDIBits into Go memory is not used: some systems refuse to write there, so a screenshot worked on one
+// computer and failed on another. Drawing calls are queued by thread, so all of them stay on one.
 func (windows) Capture(r image.Rectangle) (*image.RGBA, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	w, h := r.Dx(), r.Dy()
-	screen, _, _ := pGetDC.Call(0)
+	if w < 1 || h < 1 {
+		return nil, errors.New("nothing to capture: the screen has no size")
+	}
+	screen, _, err := pGetDC.Call(0)
 	if screen == 0 {
-		return nil, errors.New("no screen device context")
+		return nil, fmt.Errorf("no screen device context (GetDC: %v)", err)
 	}
 	defer pReleaseDC.Call(0, screen)
-	mem, _, _ := pCreateCompatibleDC.Call(screen)
+	mem, _, err := pCreateCompatibleDC.Call(screen)
 	if mem == 0 {
-		return nil, errors.New("no memory device context")
+		return nil, fmt.Errorf("no memory device context (CreateCompatibleDC: %v)", err)
 	}
 	defer pDeleteDC.Call(mem)
-	bmp, _, _ := pCreateCompatibleBitmap.Call(screen, uintptr(w), uintptr(h))
-	if bmp == 0 {
-		return nil, errors.New("no bitmap")
-	}
-	defer pDeleteObject.Call(bmp)
-	old, _, _ := pSelectObject.Call(mem, bmp)
-	ok, _, err := pBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), screen, uintptr(r.Min.X), uintptr(r.Min.Y), srcCopy|captureBlt)
-	// GetDIBits must not read a bitmap still selected into a device context: done so, it failed now and then
-	pSelectObject.Call(mem, old)
-	if ok == 0 {
-		return nil, fmt.Errorf("the screen was not copied (is the screen locked or the remote desktop window minimized?): %v", err)
-	}
 	hdr := bitmapInfoHeader{width: int32(w), height: -int32(h), planes: 1, bits: 32, compression: dibRGB}
 	hdr.size = uint32(unsafe.Sizeof(hdr))
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	if n, _, _ := pGetDIBits.Call(screen, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&hdr)), dibRGB); n == 0 {
-		return nil, errors.New("the pixels were not read (is the screen locked or the remote desktop window minimized?)")
+	var bits *byte
+	bmp, _, err := pCreateDIBSection.Call(screen, uintptr(unsafe.Pointer(&hdr)), dibRGB, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		return nil, fmt.Errorf("no bitmap of %dx%d (CreateDIBSection: %v)", w, h, err)
 	}
+	defer pDeleteObject.Call(bmp)
+	old, _, err := pSelectObject.Call(mem, bmp)
+	if old == 0 {
+		return nil, fmt.Errorf("the bitmap was not taken (SelectObject: %v)", err)
+	}
+	defer pSelectObject.Call(mem, old)
+	if ok, _, err := pBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), screen, uintptr(r.Min.X), uintptr(r.Min.Y), srcCopy|captureBlt); ok == 0 {
+		return nil, fmt.Errorf("the screen was not copied, it may be locked or a minimized remote desktop (BitBlt: %v)", err)
+	}
+	// the copy may still wait in the queue of this thread
+	pGdiFlush.Call()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	copy(img.Pix, unsafe.Slice(bits, len(img.Pix)))
 	for i := 0; i < len(img.Pix); i += 4 { // BGRA → RGBA
 		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
 	}

@@ -1,7 +1,9 @@
 package screen
 
 import (
+	"image"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -27,5 +29,17 @@ func TestRealScreens(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
+		// a handle or a bitmap left behind would fail long before this many, one of a hundred is a failure too
+		dark := 0
+		for range 100 {
+			img, err := on.Capture(image.Rect(0, 0, m.Rect.Dx(), m.Rect.Dy()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(img.Pix[:4096], func(b uint8) bool { return b != 0 && b != 255 }) {
+				dark++
+			}
+		}
+		t.Logf("100 more captures, %d with a black corner", dark)
 	}
 }
