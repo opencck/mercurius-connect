@@ -65,14 +65,7 @@ func (e *Exec) skillsList(ctx context.Context, params json.RawMessage) (any, err
 	if e.NoSkills {
 		return nil, e.refuse("skills", SkillsOffReason)
 	}
-	known := false
-	for _, f := range e.skillFolders() {
-		if sameFolder(f, p.Dir) {
-			known = true
-			break
-		}
-	}
-	if !known {
+	if !e.knownFolder(p.Dir) {
 		e.tell(Event{Done: true, Line: "skills of " + visible(p.Dir) + " refused: not the working folder or a folder of a project"})
 		return nil, e.refuse("skills", "not the working folder or a folder of a project")
 	}

@@ -48,6 +48,8 @@ type Exec struct {
 	// neither listed nor watched. The switch is the consent; the server does not change it.
 	// spec: brief/skills-mcp.md#согласие-и-проверка
 	NoSkills bool
+	// home answers the home folder of the person; nil — the one of the system
+	home func() (string, error)
 	// NoMCP — the person turned the MCP entries of the folders off (--no-mcp): mcp is not named, nothing is listed,
 	// started or asked. The switch is the consent; the server does not change it.
 	// spec: brief/skills-mcp.md#согласие-и-что-видит-сервер
@@ -144,7 +146,7 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	out = append(out, "files", "changes")
+	out = append(out, "files", "changes", "settings")
 	if !e.NoSkills {
 		out = append(out, "skills")
 	}

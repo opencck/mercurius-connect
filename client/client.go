@@ -140,6 +140,10 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.skillsList(ctx, params)
 			}
+		case "settings.read":
+			if ex != nil {
+				return ex.settingsRead(params)
+			}
 		case "mcp.list":
 			if ex != nil {
 				return ex.mcpList(params)
