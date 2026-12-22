@@ -154,8 +154,11 @@ func TestTheChosenScreenIsShownLiveAndTold(t *testing.T) {
 	if fw, fh := frame(t, ctx, st, &buf); fw != 400 || fh != 300 {
 		t.Fatalf("picture %dx%d", fw, fh)
 	}
-	if d.asked[0] != image.Rect(-800, 0, 0, 600) {
-		t.Fatalf("captured %v", d.asked[0])
+	d.mu.Lock()
+	first := d.asked[0]
+	d.mu.Unlock()
+	if first != image.Rect(-800, 0, 0, 600) {
+		t.Fatalf("captured %v", first)
 	}
 	time.Sleep(500 * time.Millisecond) // nothing changes: nothing is sent
 	d.paint()
