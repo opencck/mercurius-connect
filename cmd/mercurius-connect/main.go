@@ -36,21 +36,23 @@ var version = "dev"
 
 const usage = `mercurius-connect connects this machine to your Mercurius agent.
 
-  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--dir DIR] [--proxy URL]
+  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--dir DIR] [--no-skills] [--proxy URL]
       first connection, with the command the agent sent you
-  mercurius-connect run [--dir DIR] [--proxy URL]
+  mercurius-connect run [--dir DIR] [--no-skills] [--proxy URL]
       connect again with the saved server and key
   mercurius-connect forget
       delete the key of this machine; the agent can no longer use it
   mercurius-connect update [--force] [--proxy URL]
       install the version the agent named (SHA-256 checked; older only with --force)
-  mercurius-connect autostart on [--screen] [--audio] [--dir DIR] [--proxy URL] | off | status
+  mercurius-connect autostart on [--screen] [--audio] [--no-skills] [--dir DIR] [--proxy URL] | off | status
       start this client when you log in (off by default; only you can turn it on)
   mercurius-connect version
 
 Add --screen to join or run to let the agent see the screen and use the mouse and keyboard,
 --audio to let it record the microphone (each recording is printed here).
 --dir is the working folder of the agent here; without it, the folder the client is started in.
+The agent uses the skills in .mercurius/skills of the working folder and of the folders of projects;
+--no-skills turns that off.
 
 Anywhere on the line:
   --home DIR   the folder of the key, settings, policy.json and actions.log (or MERCURIUS_CONNECT_HOME)
@@ -85,7 +87,21 @@ func loadSettings(dir string) (settings, error) {
 
 type joinFlags struct {
 	server, instanceKey, code, proxy, dir string
-	yes, screen, audio                    bool
+	yes                                   bool
+	shares                                shares
+}
+
+// shares is what the person lets the agent use here beyond commands and files: the screen and the microphone are off
+// unless asked for, the skills of the folders are on unless turned off.
+type shares struct {
+	screen, audio, noSkills bool
+}
+
+// shareFlags adds the flags of what is shared to a set of flags.
+func shareFlags(fs *flag.FlagSet, s *shares) {
+	fs.BoolVar(&s.screen, "screen", false, "let the agent see the screen and use the mouse and keyboard")
+	fs.BoolVar(&s.audio, "audio", false, "let the agent record the microphone")
+	fs.BoolVar(&s.noSkills, "no-skills", false, "do not give the agent the skills in .mercurius/skills of the folders")
 }
 
 var fingerprintForm = regexp.MustCompile(`^SHA256:[0-9a-f]{64}$`)
@@ -101,8 +117,7 @@ func parseJoin(args []string) (joinFlags, error) {
 	fs.StringVar(&f.proxy, "proxy", "", "proxy for the connection")
 	fs.StringVar(&f.dir, "dir", "", "the working folder of the agent here (default: the current folder)")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask before connecting")
-	fs.BoolVar(&f.screen, "screen", false, "let the agent see the screen and use the mouse and keyboard")
-	fs.BoolVar(&f.audio, "audio", false, "let the agent record the microphone")
+	shareFlags(fs, &f.shares)
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
@@ -226,7 +241,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		ex := prepare(dir, work, f.screen, f.audio)
+		ex := prepare(dir, work, f.shares)
 		if !f.yes && !client.Confirm(os.Stdin, out.human, f.server, f.instanceKey, ex.Capabilities()) {
 			out.say("Not connected.")
 			return
@@ -244,8 +259,8 @@ func main() {
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
 		proxy := fs.String("proxy", "", "proxy for the connection")
-		screenFlag := fs.Bool("screen", false, "let the agent see the screen and use the mouse and keyboard")
-		audioFlag := fs.Bool("audio", false, "let the agent record the microphone")
+		var sh shares
+		shareFlags(fs, &sh)
 		dirFlag := fs.String("dir", "", "the working folder of the agent here (default: the current folder)")
 		_ = fs.Parse(args[1:])
 		s, err := loadSettings(dir)
@@ -260,7 +275,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		ex := prepare(dir, work, *screenFlag, *audioFlag)
+		ex := prepare(dir, work, sh)
 		r := &runner{o: out, dir: dir, work: work, s: s, k: k, proxy: *proxy, log: log}
 		finish(r.serve(ctx, ex, readCommands(os.Stdin)))
 	case "update":
@@ -300,7 +315,7 @@ func main() {
 
 // prepare reads the policy of this run and opens the screen for --screen and the microphone for --audio; what changed
 // is said before the link.
-func prepare(dir, work string, screenOn, audioOn bool) *client.Exec {
+func prepare(dir, work string, sh shares) *client.Exec {
 	p, notes, err := loadPolicy(dir, work)
 	if err != nil {
 		fail(err)
@@ -310,8 +325,12 @@ func prepare(dir, work string, screenOn, audioOn bool) *client.Exec {
 	}
 	ex := newExec(dir, p, out)
 	ex.Work = work
-	shareScreen(ex, screenOn)
-	shareAudio(ex, audioOn)
+	ex.NoSkills = sh.noSkills
+	if sh.noSkills {
+		out.say("The skills of the folders are not given to the agent (--no-skills).")
+	}
+	shareScreen(ex, sh.screen)
+	shareAudio(ex, sh.audio)
 	return ex
 }
 
@@ -326,13 +345,16 @@ func finish(err error) {
 
 // autostartArgs is the command the system starts at login: the working folder always explicit (a service starts
 // elsewhere), the folder of the client when it is not the default.
-func autostartArgs(screenOn, audioOn bool, proxy, work, home string) []string {
+func autostartArgs(sh shares, proxy, work, home string) []string {
 	run := []string{"run", "--dir", work}
-	if screenOn {
+	if sh.screen {
 		run = append(run, "--screen")
 	}
-	if audioOn {
+	if sh.audio {
 		run = append(run, "--audio")
+	}
+	if sh.noSkills {
+		run = append(run, "--no-skills")
 	}
 	if proxy != "" {
 		run = append(run, "--proxy", proxy)
@@ -346,13 +368,13 @@ func autostartArgs(screenOn, audioOn bool, proxy, work, home string) []string {
 // autostartCommand turns the start at login on or off, or says its state; only this local command does it.
 func autostartCommand(g globals, dir string, args []string) {
 	if len(args) == 0 {
-		fail(errors.New("autostart on [--screen] [--audio] [--dir DIR] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--audio] [--no-skills] [--dir DIR] [--proxy URL] | off | status"))
 	}
 	switch args[0] {
 	case "on":
 		fs := flag.NewFlagSet("autostart on", flag.ExitOnError)
-		screenOn := fs.Bool("screen", false, "share the screen at each login")
-		audioOn := fs.Bool("audio", false, "share the microphone at each login")
+		var sh shares
+		shareFlags(fs, &sh)
 		proxy := fs.String("proxy", "", "proxy for the connection")
 		dirFlag := fs.String("dir", "", "the working folder of the agent here (default: the current folder)")
 		_ = fs.Parse(args[1:])
@@ -373,16 +395,16 @@ func autostartCommand(g globals, dir string, args []string) {
 		if g.home != "" || os.Getenv(homeEnv) != "" {
 			home = dir
 		}
-		where, err := autostart.Enable(exe, autostartArgs(*screenOn, *audioOn, *proxy, work, home))
+		where, err := autostart.Enable(exe, autostartArgs(sh, *proxy, work, home))
 		if err != nil {
 			fail(err)
 		}
 		out.say("The client starts at each login of this user:", where)
 		out.say("Working folder:", work)
-		if *screenOn {
+		if sh.screen {
 			out.say("The SCREEN is shared at each login: the agent may see it and use the mouse and keyboard. Turn it off with: mercurius-connect autostart off")
 		}
-		if *audioOn {
+		if sh.audio {
 			out.say("The MICROPHONE is shared at each login: the agent may record it. Turn it off with: mercurius-connect autostart off")
 		}
 	case "off":
@@ -403,8 +425,11 @@ func autostartCommand(g globals, dir string, args []string) {
 		if strings.Contains(cmd, "--audio") {
 			out.say("The microphone is shared at each login.")
 		}
+		if strings.Contains(cmd, "--no-skills") {
+			out.say("The skills of the folders are not given to the agent.")
+		}
 	default:
-		fail(errors.New("autostart on [--screen] [--audio] [--dir DIR] [--proxy URL] | off | status"))
+		fail(errors.New("autostart on [--screen] [--audio] [--no-skills] [--dir DIR] [--proxy URL] | off | status"))
 	}
 }
 

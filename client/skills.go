@@ -17,6 +17,9 @@ import (
 // SkillsChanged is the notification of the client: the skills of a folder changed, the server asks the list again.
 const SkillsChanged = "skills.changed"
 
+// SkillsOffReason is the refusal of the skills while the person turned them off on this machine.
+const SkillsOffReason = "the skills of this machine are turned off by the person on it"
+
 // skillsEvery is how often the folders of skills are looked at; at most one notification per folder this often.
 const skillsEvery = 15 * time.Second
 
@@ -59,6 +62,9 @@ func (e *Exec) skillsList(ctx context.Context, params json.RawMessage) (any, err
 	if err := e.held("skills"); err != nil {
 		return nil, err
 	}
+	if e.NoSkills {
+		return nil, e.refuse("skills", SkillsOffReason)
+	}
 	known := false
 	for _, f := range e.skillFolders() {
 		if sameFolder(f, p.Dir) {
@@ -86,6 +92,9 @@ func (e *Exec) WatchSkills(ctx context.Context, changed func(dir string)) {
 }
 
 func (e *Exec) watchSkills(ctx context.Context, every time.Duration, changed func(dir string)) {
+	if e.NoSkills {
+		return
+	}
 	seen := map[string]string{}
 	for _, dir := range e.skillFolders() {
 		seen[dir] = files.SkillsPrint(dir)

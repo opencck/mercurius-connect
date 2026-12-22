@@ -42,6 +42,8 @@ mercurius-connect version
 
 使用 `--audio` 时，智能体可以录制麦克风，每次 1 到 120 秒（Windows 原生支持；Linux 需要 `arecord` 或 `parecord`；macOS 需要 `ffmpeg` 或 sox 的 `rec`）：每次录音都会连同音量一起打印出来，输入 `audio-off` 并回车即可结束共享（`stop` 同时结束屏幕和麦克风）。不加此参数时，麦克风永远不会被录制。
 
+智能体会使用工作目录和项目目录中 `.mercurius/skills` 里的技能；`--no-skills` 可将其关闭。
+
 按 Ctrl+C 断开。连接期间也可以输入一个词并回车：`quit`（断开）、`pause`（拒绝智能体的所有请求，但保持连接）、`resume`、`reload`（重新读取 `policy.json` 并重新连接）、`screen-off`（与 `stop` 相同）。
 
 密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取；`--home <文件夹>` 或 `MERCURIUS_CONNECT_HOME` 可以把它们以及 `policy.json` 和 `actions.log` 放到别处。代理取自 `HTTPS_PROXY` 或 `--proxy`。
@@ -51,7 +53,7 @@ mercurius-connect version
 ## 保持运行、更新、移除
 
 ```
-mercurius-connect autostart on [--screen] [--audio] [--dir <文件夹>]   # 每次你的用户登录时启动（默认关闭）
+mercurius-connect autostart on [--screen] [--audio] [--no-skills] [--dir <文件夹>]   # 每次你的用户登录时启动（默认关闭）
 mercurius-connect autostart status
 mercurius-connect autostart off
 mercurius-connect update                    # 安装智能体指定的版本

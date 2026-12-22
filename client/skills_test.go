@@ -73,6 +73,45 @@ func TestSkillsCapabilityIsNamed(t *testing.T) {
 	t.Fatalf("%v", caps)
 }
 
+// spec: brief/skills-mcp.md#согласие-и-проверка — the switch of the person: skills off, nothing named, nothing listed
+func TestSkillsTurnedOffAreNeitherNamedNorListed(t *testing.T) {
+	work := t.TempDir()
+	skillIn(t, work, "deploy")
+	ex := NewExec(shell.Policy{Files: []string{work}}, nil)
+	ex.Work = work
+	ex.NoSkills = true
+	for _, c := range ex.Capabilities() {
+		if c == "skills" {
+			t.Fatal("skills named while turned off")
+		}
+	}
+	raw, _ := json.Marshal(map[string]string{"dir": work})
+	var rpc *protocol.RPCError
+	if _, err := ex.skillsList(context.Background(), raw); !errors.As(err, &rpc) || rpc.Code != CodeRefused {
+		t.Fatalf("listed while turned off: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var told atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		ex.watchSkills(ctx, 10*time.Millisecond, func(string) { told.Add(1) })
+		close(done)
+	}()
+	skillIn(t, work, "build")
+	select {
+	case <-done:
+	case <-time.After(150 * time.Millisecond):
+		t.Fatal("the folders are watched while skills are turned off")
+	}
+	if told.Load() != 0 {
+		t.Fatal("told while turned off")
+	}
+	if !ex.WithPolicy(shell.Policy{Files: []string{work}}).NoSkills {
+		t.Fatal("a reload of the policy turned the skills back on")
+	}
+}
+
 func TestWatchSkillsTellsAChangedFolder(t *testing.T) {
 	work := t.TempDir()
 	ex := NewExec(shell.Policy{Files: []string{work}}, nil)

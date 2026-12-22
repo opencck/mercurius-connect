@@ -43,9 +43,13 @@ const PausedReason = "paused by the person on this machine"
 type Exec struct {
 	Policy shell.Policy
 	// Work is the working folder of the client: the server may ask the skills of it and of the folders of projects
-	Work  string
-	tell  func(Event)
-	slots chan struct{}
+	Work string
+	// NoSkills — the person turned the skills of this machine off (--no-skills): skills is not named, the folders are
+	// neither listed nor watched. The switch is the consent; the server does not change it.
+	// spec: brief/skills-mcp.md#согласие-и-проверка
+	NoSkills bool
+	tell     func(Event)
+	slots    chan struct{}
 	// transfers of files at once
 	transfers chan struct{}
 	// connections through the network of the machine at once, and the directions allowed
@@ -125,7 +129,10 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	out = append(out, "files", "changes", "skills")
+	out = append(out, "files", "changes")
+	if !e.NoSkills {
+		out = append(out, "skills")
+	}
 	if len(e.rules) > 0 {
 		out = append(out, "net")
 	}

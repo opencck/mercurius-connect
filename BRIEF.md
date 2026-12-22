@@ -175,6 +175,9 @@ SHA-256, DER в base64.
   называет все папки один раз.
 - Каждый список печатается и пишется в `actions.log`; событие для программы — `skills` `{"dir","count","cut"}`.
   В `hello` клиент называет `skills`.
+- **Выключатель — согласие** (с `v0.6.0`): скиллы открыты по умолчанию, `--no-skills` у `join`, `run` и
+  `autostart on` их выключает — `skills` в `hello` нет, `skills.list` — отказ `-32010`, папки не смотрятся. Сервер
+  выключатель не меняет; клиент старше `v0.6.0` называет `skills` всегда, и сервер его скиллы не берёт.
 
 ### Методы экрана
 
@@ -264,7 +267,7 @@ XTEST; macOS и Wayland — нет); иначе отказ `-32010`, и в `hell
 
 ## Автозапуск и обновление
 
-- `autostart on [--screen] [--audio] [--dir DIR] [--proxy URL] | off | status` — только локальная команда пользователя: служба systemd
+- `autostart on [--screen] [--audio] [--no-skills] [--dir DIR] [--proxy URL] | off | status` — только локальная команда пользователя: служба systemd
   пользователя (`~/.config/systemd/user/mercurius-connect.service`), агент launchd
   (`~/Library/LaunchAgents/com.github.opencck.mercurius-connect.plist`), значение `HKCU\…\Run` (через `reg.exe`).
   По умолчанию выключен; сервер его не включает.
