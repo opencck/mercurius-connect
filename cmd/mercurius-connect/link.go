@@ -31,6 +31,8 @@ type globals struct {
 	home string
 	// events: lines of JSON on stdout for a program, human text on stderr
 	events bool
+	// elevated: this process was started by another one with --admin, in a window of its own
+	elevated bool
 }
 
 // splitGlobals takes --home and --events out of the arguments, wherever they stand.
@@ -45,6 +47,8 @@ func splitGlobals(args []string) (globals, []string, error) {
 		}
 		name, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
 		switch name {
+		case "elevated":
+			g.elevated = true
 		case "events":
 			g.events = true
 			if hasValue {
@@ -271,6 +275,8 @@ func (r *runner) serve(ctx context.Context, ex *client.Exec, cmds <-chan string)
 	if r.link == nil {
 		r.link = r.connect
 	}
+	// the commands outlive a link, not the client: a stop and a refusal of the server end them
+	defer ex.EndCommands()
 	for {
 		link, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
@@ -356,6 +362,7 @@ func (r *runner) connect(ctx context.Context, ex *client.Exec) error {
 	for _, n := range notes {
 		r.o.notice(n)
 	}
+	online := false
 	cfg := client.Config{Server: r.s.Server, InstanceKey: r.s.InstanceKey, Key: r.k, Proxy: r.proxy, Hello: hello,
 		// spec: brief/skills-mcp.md#раскрытие-по-проводу — the server hears when the skills of a folder change
 		OnSession: func(ctx context.Context, s *protocol.Session) {
@@ -370,7 +377,13 @@ func (r *runner) connect(ctx context.Context, ex *client.Exec) error {
 				_ = s.Notify(ctx, client.SkillsChanged, map[string]string{"dir": dir})
 			})
 		},
+		Busy: ex.Busy,
 		OnState: func(state, detail string) {
+			// a loss of a working link goes to actions.log with its reason: a bad network is seen there
+			if state == "offline" && online {
+				ex.Note("the link is lost: " + detail)
+			}
+			online = state == "online" || state == "pending"
 			r.o.event("state", map[string]any{"state": state, "detail": detail})
 		},
 		OnReady: func(rd device.Ready) {

@@ -37,9 +37,9 @@ var version = "dev"
 
 const usage = `mercurius-connect connects this machine to your Mercurius agent.
 
-  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--dir DIR] [--no-skills] [--no-mcp] [--proxy URL]
+  mercurius-connect join --server URL --server-key SHA256:... --code CODE [--yes] [--admin] [--dir DIR] [--no-skills] [--no-mcp] [--proxy URL]
       first connection, with the command the agent sent you
-  mercurius-connect run [--dir DIR] [--no-skills] [--no-mcp] [--proxy URL]
+  mercurius-connect run [--admin] [--dir DIR] [--no-skills] [--no-mcp] [--proxy URL]
       connect again with the saved server and key
   mercurius-connect forget
       delete the key of this machine; the agent can no longer use it
@@ -53,6 +53,8 @@ Add --screen to join or run to let the agent see the screen and use the mouse an
 --audio to let it record the microphone (each recording is printed here).
 Add --watch to let people the agent allows see the screen live, --listen to let them hear the microphone
 live, --audio-system to let them hear what this computer plays; each time is printed here with who it is.
+--admin (join, run) asks Windows for the rights of an administrator: its own window asks you, and the client goes on in
+a new one. Commands, files and .mcp.json entries of the agent then have these rights. The start at login has none.
 --dir is the working folder of the agent here; without it, the folder the client is started in.
 The agent uses the skills in .mercurius/skills of the working folder and of the folders of projects;
 --no-skills turns that off. It uses the MCP entries of .mcp.json there too (each process is printed here);
@@ -91,7 +93,7 @@ func loadSettings(dir string) (settings, error) {
 
 type joinFlags struct {
 	server, instanceKey, code, proxy, dir string
-	yes                                   bool
+	yes, admin                            bool
 	shares                                shares
 }
 
@@ -114,7 +116,12 @@ func shareFlags(fs *flag.FlagSet, s *shares) {
 	fs.BoolVar(&s.noMCP, "no-mcp", false, "do not give the agent the MCP entries of .mcp.json of the folders")
 }
 
+const adminUsage = "ask the system for the rights of an administrator"
+
 var fingerprintForm = regexp.MustCompile(`^SHA256:[0-9a-f]{64}$`)
+
+// codeEnv names the connect code when --code is not given.
+const codeEnv = "MERCURIUS_CONNECT_CODE"
 
 func parseJoin(args []string) (joinFlags, error) {
 	var f joinFlags
@@ -123,10 +130,11 @@ func parseJoin(args []string) (joinFlags, error) {
 	fs.StringVar(&f.server, "server", "", "address of the agent")
 	fs.StringVar(&f.instanceKey, "server-key", "", "fingerprint of the agent's key")
 	// MERCURIUS_CONNECT_CODE keeps the code off the command line, which other users of the computer can read
-	fs.StringVar(&f.code, "code", os.Getenv("MERCURIUS_CONNECT_CODE"), "one-time connect code (or MERCURIUS_CONNECT_CODE)")
+	fs.StringVar(&f.code, "code", os.Getenv(codeEnv), "one-time connect code (or MERCURIUS_CONNECT_CODE)")
 	fs.StringVar(&f.proxy, "proxy", "", "proxy for the connection")
 	fs.StringVar(&f.dir, "dir", "", "the working folder of the agent here (default: the current folder)")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask before connecting")
+	fs.BoolVar(&f.admin, "admin", false, adminUsage)
 	shareFlags(fs, &f.shares)
 	if err := fs.Parse(args); err != nil {
 		return f, err
@@ -184,7 +192,11 @@ func allowed(dir, work string, ex *client.Exec) string {
 	if len(ex.Policy.Files) > 0 {
 		files = strings.Join(ex.Policy.Files, ", ")
 	}
-	text := fmt.Sprintf("Commands: %s\nStarting folders: %s\nFolders for files: %s\nWorking folder: %s", shells, folders, files, work)
+	rights := "of the user " + info().User
+	if ex.Admin {
+		rights = "of an ADMINISTRATOR (" + info().User + ")"
+	}
+	text := fmt.Sprintf("Rights: %s\nCommands: %s\nStarting folders: %s\nFolders for files: %s\nWorking folder: %s", rights, shells, folders, files, work)
 	if len(ex.Policy.Projects) > 0 {
 		ids := slices.Sorted(maps.Keys(ex.Policy.Projects))
 		parts := make([]string, 0, len(ids))
@@ -228,6 +240,7 @@ func main() {
 		fail(err)
 	}
 	out = newOutput(g.events, os.Stdout, os.Stderr)
+	rightsWindow = g.elevated
 	if len(args) < 1 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -251,6 +264,10 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
+		codeHidden := f.code == os.Getenv(codeEnv)
+		if f.admin && becomeAdmin(g, args, dir, work, f.proxy, codeHidden) {
+			return
+		}
 		ex := prepare(dir, work, f.shares)
 		if !f.yes && !client.Confirm(os.Stdin, out.human, f.server, f.instanceKey, ex.Capabilities()) {
 			out.say("Not connected.")
@@ -272,6 +289,7 @@ func main() {
 		var sh shares
 		shareFlags(fs, &sh)
 		dirFlag := fs.String("dir", "", "the working folder of the agent here (default: the current folder)")
+		admin := fs.Bool("admin", false, adminUsage)
 		_ = fs.Parse(args[1:])
 		s, err := loadSettings(dir)
 		if err != nil {
@@ -284,6 +302,9 @@ func main() {
 		work, err := workDir(*dirFlag)
 		if err != nil {
 			fail(err)
+		}
+		if *admin && becomeAdmin(g, args, dir, work, *proxy, false) {
+			return
 		}
 		ex := prepare(dir, work, sh)
 		r := &runner{o: out, dir: dir, work: work, s: s, k: k, proxy: *proxy, log: log}
@@ -335,6 +356,7 @@ func prepare(dir, work string, sh shares) *client.Exec {
 	}
 	ex := newExec(dir, p, out)
 	ex.Work = work
+	ex.Admin = isAdmin()
 	ex.NoSkills = sh.noSkills
 	if sh.noSkills {
 		out.say("The skills of the folders are not given to the agent (--no-skills).")
@@ -551,5 +573,6 @@ func shareLive(ex *client.Exec, sh shares) {
 func fail(err error) {
 	out.event("error", map[string]any{"message": err.Error()})
 	fmt.Fprintln(os.Stderr, "mercurius-connect:", err)
+	keepWindow()
 	os.Exit(1)
 }

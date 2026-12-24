@@ -169,6 +169,15 @@ func (s *Session) Run(ctx context.Context) error {
 // Close ends the session.
 func (s *Session) Close() { s.fail(ErrClosed, CloseNormal, "") }
 
+// Abort ends the session of a dead connection: no close frame, nobody is there to answer it.
+func (s *Session) Abort(err error) {
+	s.closeOnce.Do(func() {
+		s.err = err
+		close(s.closed)
+		s.cancel()
+	})
+}
+
 func (s *Session) fail(err error, code int, reason string) {
 	s.closeOnce.Do(func() {
 		s.err = err

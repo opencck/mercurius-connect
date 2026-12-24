@@ -16,7 +16,7 @@ import (
 // until the system marks it done.
 
 var (
-	winmm = syscall.NewLazyDLL("winmm.dll")
+	winmm = syscall.NewLazyDLL(systemDLL("winmm.dll"))
 
 	pWaveInGetNumDevs      = winmm.NewProc("waveInGetNumDevs")
 	pWaveInOpen            = winmm.NewProc("waveInOpen")

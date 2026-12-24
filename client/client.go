@@ -35,6 +35,21 @@ const stepTimeout = 30 * time.Second
 // ref: references/chisel/client/client_connect.go@5ee6c74:L142 — the same 5 s
 const stableAfter = 5 * time.Second
 
+// A link that was lost a short time ago, or that carries a running command, is watched closely and made anew soon.
+const (
+	// shakyFor: this long after a loss the link is taken for a bad one.
+	shakyFor = 10 * time.Minute
+	// soonPause is the longest pause before the next attempt then; soonStep bounds the dial and the handshake.
+	soonPause = 10 * time.Second
+	soonStep  = 12 * time.Second
+	// quickPing and quickPong: a frozen link is noticed in seconds, not in half a minute.
+	quickPing = 5 * time.Second
+	quickPong = 6 * time.Second
+)
+
+// ErrSilent: the server does not answer pings and nothing else comes from it.
+var ErrSilent = errors.New("the server does not answer")
+
 // Config is what the client needs to connect.
 type Config struct {
 	// Server is the address of the agent, e.g. https://agent.example.
@@ -53,9 +68,22 @@ type Config struct {
 	// OnState is told how the link goes: connecting, online, pending, offline (detail — why), refused (detail — the
 	// code of the server's denial or the reason); nil — nobody listens.
 	OnState func(state, detail string)
+	// Busy — a command of the agent runs here now, so a frozen link has to be noticed at once; nil — never.
+	Busy func() bool
 
-	backoff func(attempt int) time.Duration
+	backoff              func(attempt int) time.Duration
+	quickPing, quickPong time.Duration
 }
+
+// afterLoss shortens the pause before the next attempt while the last loss of a working link is recent.
+func afterLoss(wait time.Duration, lost, now time.Time) time.Duration {
+	if shaky(lost, now) {
+		return min(wait, soonPause)
+	}
+	return wait
+}
+
+func shaky(lost, now time.Time) bool { return !lost.IsZero() && now.Sub(lost) < shakyFor }
 
 // Backoff is the pause before attempt n: 1 s doubling to 5 minutes, plus up to 20 % at random so clients do not
 // all come back at once after a server restart.
@@ -94,7 +122,15 @@ func Handler(ex *Exec) protocol.Handler {
 			return map[string]bool{"pong": true}, nil
 		case "exec":
 			if ex != nil {
-				return ex.run(ctx, params)
+				return ex.run(ctx, s, params)
+			}
+		case "exec.result":
+			if ex != nil {
+				return ex.execResult(ctx, s, params)
+			}
+		case "exec.cancel":
+			if ex != nil {
+				return ex.execCancel(params)
 			}
 		case "file.list":
 			if ex != nil {
@@ -168,6 +204,13 @@ func final(err error) bool {
 		errors.Is(err, device.ErrServerSignature)
 }
 
+// stale — the server says this key is already connected right after a link of ours was lost: it has not noticed the
+// loss yet, so that is no other client, and the next attempt gets in.
+func stale(err error, lost, now time.Time) bool {
+	var d *device.Denied
+	return errors.As(err, &d) && d.Code == "linked" && shaky(lost, now)
+}
+
 // Run keeps the device connected until ctx ends (nil) or the server refuses it for good (the error).
 func Run(ctx context.Context, cfg Config, h protocol.Handler, log *slog.Logger) error {
 	endpoint, err := Endpoint(cfg.Server)
@@ -182,12 +225,19 @@ func Run(ctx context.Context, cfg Config, h protocol.Handler, log *slog.Logger) 
 	if state == nil {
 		state = func(string, string) {}
 	}
+	if cfg.quickPing == 0 {
+		cfg.quickPing, cfg.quickPong = quickPing, quickPong
+	}
 	attempt := 0
+	// lost is when a link that worked was lost last
+	var lost time.Time
 	for {
 		start := time.Now()
+		worked := false
 		state("connecting", "")
-		err := once(ctx, cfg, endpoint, h, log, func(r device.Ready) {
+		err := once(ctx, cfg, endpoint, h, log, lost, func(r device.Ready) {
 			cfg.Hello.Enroll = ""
+			worked = true
 			if r.Status == "pending" {
 				state("pending", "")
 			} else {
@@ -197,7 +247,7 @@ func Run(ctx context.Context, cfg Config, h protocol.Handler, log *slog.Logger) 
 		if ctx.Err() != nil {
 			return nil
 		}
-		if final(err) {
+		if final(err) && !stale(err, lost, time.Now()) {
 			var d *device.Denied
 			if errors.As(err, &d) {
 				state("refused", d.Code)
@@ -214,7 +264,10 @@ func Run(ctx context.Context, cfg Config, h protocol.Handler, log *slog.Logger) 
 		if time.Since(start) > stableAfter {
 			attempt = 0
 		}
-		wait := pause(attempt)
+		if worked {
+			lost = time.Now()
+		}
+		wait := afterLoss(pause(attempt), lost, time.Now())
 		attempt++
 		log.Warn("connection lost", "error", err, "retry_in", wait.Round(time.Second))
 		select {
@@ -240,12 +293,16 @@ func httpClient(proxy string) (*http.Client, error) {
 	return &http.Client{Transport: t}, nil
 }
 
-func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, log *slog.Logger, spent func(device.Ready)) error {
+func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, log *slog.Logger, lost time.Time, spent func(device.Ready)) error {
 	hc, err := httpClient(cfg.Proxy)
 	if err != nil {
 		return err
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, stepTimeout)
+	step := stepTimeout
+	if shaky(lost, time.Now()) {
+		step = soonStep
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, step)
 	defer cancel()
 	c, _, err := websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{HTTPClient: hc, Subprotocols: []string{device.Subprotocol}})
 	if err != nil {
@@ -273,7 +330,9 @@ func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, 
 	log.Info("connected", "server", cfg.Server, "device", ready.Device, "name", ready.Name)
 	c.SetReadLimit(int64(max(protocol.MaxText, protocol.HeaderSize+pol.Frame)))
 	sess := protocol.NewSession(conn, pol, h)
-	go keepAlive(ctx, c, sess, pol, log)
+	go keepAlive(ctx, conn.(*wsConn), sess, pol, func() bool {
+		return shaky(lost, time.Now()) || (cfg.Busy != nil && cfg.Busy())
+	}, cfg.quickPing, cfg.quickPong, log)
 	if cfg.OnSession != nil {
 		sctx, stop := context.WithCancel(ctx)
 		defer stop()
@@ -289,21 +348,33 @@ func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, 
 	return sess.Run(ctx)
 }
 
-// keepAlive pings the server; no answer in time means a dead connection (a laptop woke up, a NAT forgot us).
+// keepAlive pings the server; no answer in time and nothing else from it means a dead connection (a laptop woke up, a
+// NAT forgot us, a filter on the way stopped passing it). While closely says so the pings are frequent. A dead connection
+// is dropped without a close frame: waiting for the goodbye would only delay the next one.
 //
 // ref: references/chisel/share/tunnel/tunnel.go@5ee6c74:L189-L234 (keepAliveLoop) — a ping with a deadline
-func keepAlive(ctx context.Context, c *websocket.Conn, sess *protocol.Session, pol protocol.Policy, log *slog.Logger) {
-	t := time.NewTicker(time.Duration(pol.Ping) * time.Second)
+func keepAlive(ctx context.Context, conn *wsConn, sess *protocol.Session, pol protocol.Policy, closely func() bool, quick, quickAnswer time.Duration, log *slog.Logger) {
+	calm, calmAnswer := time.Duration(pol.Ping)*time.Second, time.Duration(pol.Pong)*time.Second
+	t := time.NewTicker(quick)
 	defer t.Stop()
+	last := time.Now()
 	for {
 		select {
 		case <-t.C:
-			pctx, cancel := context.WithTimeout(ctx, time.Duration(pol.Pong)*time.Second)
-			err := c.Ping(pctx)
+			answer := quickAnswer
+			if !closely() {
+				if time.Since(last) < calm {
+					continue
+				}
+				answer = calmAnswer
+			}
+			last = time.Now()
+			pctx, cancel := context.WithTimeout(ctx, answer)
+			err := conn.c.Ping(pctx)
 			cancel()
-			if err != nil {
+			if err != nil && !conn.heardSince(last) {
 				log.Warn("server does not answer pings", "error", err)
-				sess.Close()
+				sess.Abort(ErrSilent)
 				return
 			}
 		case <-sess.Done():

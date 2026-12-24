@@ -64,6 +64,13 @@ turns that off. It also uses the MCP entries of `.mcp.json` there (the format of
 entry itself and prints it; values of variables and headers never leave the machine; an entry with an address reaches
 only a direction of the network list. `--no-mcp` turns that off.
 
+With `--admin` (on `join` or `run`, Windows) the client asks Windows for the rights of an administrator: its own window
+asks you, and the client goes on in a new window. Refuse, and it works without them and says so. The commands of the
+agent, the skills and the MCP entries then have these rights too. On Linux and macOS start the client with `sudo`.
+
+**When the link is lost,** a running command goes on: the client reconnects in seconds and the agent takes the result
+(kept for 15 minutes, in memory only). Quitting the client ends the commands.
+
 Press Ctrl+C to disconnect, or type a word and Enter while connected: `quit` (disconnect), `pause` (refuse every
 request of the agent, staying connected), `resume`, `reload` (read `policy.json` again and reconnect), `screen-off`
 (the same as `stop`).

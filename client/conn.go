@@ -2,6 +2,8 @@ package client
 
 import (
 	"context"
+	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/opencck/mercurius-connect/protocol"
@@ -10,7 +12,12 @@ import (
 // wsConn is a WebSocket as the transport of the handshake and the session.
 type wsConn struct {
 	c *websocket.Conn
+	// heard is when the last whole message came, in Unix nanoseconds
+	heard atomic.Int64
 }
+
+// heardSince — a message came after t: the link is alive though a pong waits behind a transfer.
+func (w *wsConn) heardSince(t time.Time) bool { return w.heard.Load() > t.UnixNano() }
 
 // WrapConn gives a WebSocket the methods the handshake and the session need.
 func WrapConn(c *websocket.Conn) protocol.Conn { return &wsConn{c: c} }
@@ -25,6 +32,9 @@ func (w *wsConn) WriteBinary(ctx context.Context, b []byte) error {
 
 func (w *wsConn) Read(ctx context.Context) (bool, []byte, error) {
 	t, b, err := w.c.Read(ctx)
+	if err == nil {
+		w.heard.Store(time.Now().UnixNano())
+	}
 	return t == websocket.MessageBinary, b, err
 }
 

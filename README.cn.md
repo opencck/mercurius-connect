@@ -46,6 +46,10 @@ mercurius-connect version
 
 智能体会使用工作目录和项目目录中 `.mercurius/skills` 里的技能；`--no-skills` 可将其关闭。它还会使用那里 `.mcp.json`（Claude Code 格式）中的 MCP 条目：客户端自行运行每个条目并打印出来，变量和请求头的值不会离开本机，带地址的条目只能访问网络列表中的方向。`--no-mcp` 可将其关闭。
 
+使用 `--admin`（用于 `join` 或 `run`，Windows）时，客户端向 Windows 请求管理员权限：由 Windows 自己的窗口询问你，客户端随后在新窗口中继续。如果拒绝，它会在没有该权限的情况下工作并说明。智能体的命令、技能和 MCP 条目也将拥有这些权限。在 Linux 和 macOS 上请用 `sudo` 启动客户端。
+
+**连接中断时，** 正在运行的命令会继续：客户端在几秒内重新连接，智能体取回结果（保留 15 分钟，仅在内存中）。退出客户端会结束这些命令。
+
 按 Ctrl+C 断开。连接期间也可以输入一个词并回车：`quit`（断开）、`pause`（拒绝智能体的所有请求，但保持连接）、`resume`、`reload`（重新读取 `policy.json` 并重新连接）、`screen-off`（与 `stop` 相同）。
 
 密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取；`--home <文件夹>` 或 `MERCURIUS_CONNECT_HOME` 可以把它们以及 `policy.json` 和 `actions.log` 放到别处。代理取自 `HTTPS_PROXY` 或 `--proxy`。

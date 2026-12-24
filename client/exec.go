@@ -73,6 +73,10 @@ type Exec struct {
 	audio *audioState
 	// the live screen and sound for people, when the client started with --watch or --listen
 	watch *watchState
+	// Admin — the client runs with the rights of an administrator (Windows) or as root: the server and the person see it
+	Admin bool
+	// jobs are the commands with a key: they outlive the link
+	jobs *commands
 	// paused by the person at the machine: every request is refused, the link stays
 	paused *atomic.Bool
 	// notify gives a program the same events as lines of JSON (--events)
@@ -88,7 +92,7 @@ func NewExec(p shell.Policy, tell func(Event)) *Exec {
 	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers),
 		conns: make(chan struct{}, MaxConns), rules: rules, rulesErr: err, paused: &atomic.Bool{},
 		mcpSlots: make(chan struct{}, MaxMCP), mcp: &mcpRunning{trees: map[*shell.Tree]struct{}{}},
-		notify: func(string, map[string]any) {}}
+		jobs: newCommands(), notify: func(string, map[string]any) {}}
 }
 
 // WithPolicy is the same client with a policy read again: the limits of what runs at once, the screen and the pause
@@ -106,6 +110,9 @@ func (e *Exec) OnEvent(fn func(name string, fields map[string]any)) {
 		e.notify = fn
 	}
 }
+
+// Note tells the person at the machine, and the log of actions, something about the link.
+func (e *Exec) Note(line string) { e.tell(Event{Done: true, Line: line}) }
 
 // SetPaused holds or lets go every request of the agent; the person at the machine does it, never the server.
 func (e *Exec) SetPaused(on bool) {
@@ -170,19 +177,46 @@ func (e *Exec) Capabilities() []string {
 			out = append(out, "listen:"+s)
 		}
 	}
-	return out
+	if e.Admin {
+		out = append(out, "admin")
+	}
+	return append(out, "resume")
 }
 
-func (e *Exec) run(ctx context.Context, params json.RawMessage) (any, error) {
-	var r shell.Request
+// run serves exec. A command with a key belongs to the client: a lost link leaves it running, and the same key joins
+// it instead of starting another.
+func (e *Exec) run(ctx context.Context, s *protocol.Session, params json.RawMessage) (any, error) {
+	var r struct {
+		shell.Request
+		Key string `json:"key,omitempty"`
+	}
 	dec := json.NewDecoder(bytes.NewReader(params))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
+	if err := dec.Decode(&r); err != nil || (r.Key != "" && !keyForm.MatchString(r.Key)) {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad params of exec"}
 	}
 	if err := e.held("exec"); err != nil {
 		return nil, err
 	}
+	id := protocol.RequestID(ctx)
+	if r.Key == "" {
+		return e.perform(ctx, r.Request, id)
+	}
+	cmd, own, fresh := e.jobs.begin(r.Key)
+	if cmd == nil {
+		return nil, e.refuse("exec", "the client is stopping")
+	}
+	if fresh {
+		go func() {
+			res, err := e.perform(own, r.Request, id)
+			e.jobs.finish(cmd, res, err)
+		}()
+	}
+	return e.await(ctx, s, cmd)
+}
+
+// perform runs one command until it ends or ctx does.
+func (e *Exec) perform(ctx context.Context, r shell.Request, id string) (any, error) {
 	select {
 	case e.slots <- struct{}{}:
 		defer func() { <-e.slots }()
@@ -190,7 +224,7 @@ func (e *Exec) run(ctx context.Context, params json.RawMessage) (any, error) {
 		return nil, &protocol.RPCError{Code: CodeBusy, Message: fmt.Sprintf("%d commands already run here", shell.MaxRunning)}
 	}
 	e.tell(Event{Line: describe(r)})
-	id, cwd := protocol.RequestID(ctx), ""
+	cwd := ""
 	if r.Cwd != nil {
 		cwd = *r.Cwd
 	}
