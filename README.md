@@ -47,6 +47,10 @@ folder is dropped with a line in the output.
 `--dir <folder>` (on `join` and `run`). If it is outside `files`, it is allowed for files in this run, and the client
 says so. The client tells the agent this folder and the folders of projects at each connection.
 
+**Explorer.** In the app of your agent you can look at the working folder and the folders of projects: the tree, files,
+and, when `git` 2.32+ is installed, changes and history. The client reads only inside `files`, starts no program of a
+repository, and prints when the folders are looked at and which file is sent.
+
 With `--screen` (on `join` or `run`) the agent may also see the screen and use the mouse and keyboard (Windows and
 Linux X11): every action is printed, and typing `stop` and Enter ends the sharing. Without the flag the screen is
 never shared.

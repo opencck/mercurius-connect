@@ -39,6 +39,11 @@ func (e *Exec) failure(what, op, path string, err error) error {
 		e.tell(Event{Done: true, Line: what + " refused: " + refused.Reason})
 		return e.refuse("file", refused.Reason)
 	}
+	// refused already, and the person was told
+	var answered *protocol.RPCError
+	if errors.As(err, &answered) {
+		return answered
+	}
 	e.tell(Event{Done: true, Line: what + " failed"})
 	return &protocol.RPCError{Code: CodeCancelled, Message: "the transfer did not finish"}
 }
@@ -89,7 +94,17 @@ func (e *Exec) fileRead(ctx context.Context, s *protocol.Session, params json.Ra
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	st, err := s.OpenStream(p.Stream)
+	open := files.Open
+	if p.Plain {
+		open = files.OpenPlain
+	}
+	return e.sendFile(ctx, s, p.Stream, p.Path, func(ctx context.Context) (*files.Outgoing, error) { return open(ctx, e.Policy, p.Path, p.Max) })
+}
+
+// sendFile answers with the size and the sum of the file open gives and sends it into the stream of the server; path is
+// what the person at the machine is told.
+func (e *Exec) sendFile(ctx context.Context, s *protocol.Session, stream uint32, path string, open func(context.Context) (*files.Outgoing, error)) (any, error) {
+	st, err := s.OpenStream(stream)
 	if err != nil {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad stream"}
 	}
@@ -102,17 +117,13 @@ func (e *Exec) fileRead(ctx context.Context, s *protocol.Session, params json.Ra
 		_ = st.Reset(ctx, "busy")
 		return nil, err
 	}
-	e.tell(Event{Line: "send file " + visible(p.Path)})
-	e.fileEvent("start", "read", p.Path, nil, true)
-	open := files.Open
-	if p.Plain {
-		open = files.OpenPlain
-	}
-	out, err := open(ctx, e.Policy, p.Path, p.Max)
+	e.tell(Event{Line: "send file " + visible(path)})
+	e.fileEvent("start", "read", path, nil, true)
+	out, err := open(ctx)
 	if err != nil {
 		release()
 		_ = st.Reset(ctx, "refused")
-		return nil, e.failure("send", "read", p.Path, err)
+		return nil, e.failure("send", "read", path, err)
 	}
 	// the request ends with the answer; the bytes go on under the session, until sent or the server resets the stream
 	bg := context.WithoutCancel(ctx)
@@ -121,12 +132,12 @@ func (e *Exec) fileRead(ctx context.Context, s *protocol.Session, params json.Ra
 		if err := out.Send(bg, streamWriter{bg, st}); err != nil {
 			_ = st.Reset(bg, "failed")
 			e.tell(Event{Done: true, Line: "send failed"})
-			e.fileEvent("end", "read", p.Path, nil, false)
+			e.fileEvent("end", "read", path, nil, false)
 			return
 		}
 		_ = st.CloseWrite(bg)
 		e.tell(Event{Done: true, Line: fmt.Sprintf("sent %d bytes", out.Size)})
-		e.fileEvent("end", "read", p.Path, out.Size, true)
+		e.fileEvent("end", "read", path, out.Size, true)
 	}()
 	return map[string]any{"size": out.Size, "sha256": out.Sum}, nil
 }

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/opencck/mercurius-connect/files"
+	"github.com/opencck/mercurius-connect/gitread"
 	"github.com/opencck/mercurius-connect/network"
 	"github.com/opencck/mercurius-connect/protocol"
 	"github.com/opencck/mercurius-connect/shell"
@@ -63,6 +64,10 @@ type Exec struct {
 	slots    chan struct{}
 	// transfers of files at once
 	transfers chan struct{}
+	// looks of the explorer at once: the ones past them wait
+	looks chan struct{}
+	// looked is when the person was last told that the folders are looked at
+	looked *atomic.Int64
 	// connections through the network of the machine at once, and the directions allowed
 	conns    chan struct{}
 	rules    network.Rules
@@ -89,7 +94,7 @@ func NewExec(p shell.Policy, tell func(Event)) *Exec {
 		tell = func(Event) {}
 	}
 	rules, err := network.Parse(p.Network)
-	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers),
+	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers), looks: make(chan struct{}, MaxLooks), looked: &atomic.Int64{},
 		conns: make(chan struct{}, MaxConns), rules: rules, rulesErr: err, paused: &atomic.Bool{},
 		mcpSlots: make(chan struct{}, MaxMCP), mcp: &mcpRunning{trees: map[*shell.Tree]struct{}{}},
 		jobs: newCommands(), notify: func(string, map[string]any) {}}
@@ -154,6 +159,12 @@ func (e *Exec) Capabilities() []string {
 		out = append(out, "exec:"+s)
 	}
 	out = append(out, "files", "changes", "settings")
+	if e.Work != "" || len(e.Policy.Projects) > 0 {
+		out = append(out, "explore")
+		if gitread.Git() != "" {
+			out = append(out, "git")
+		}
+	}
 	if !e.NoSkills {
 		out = append(out, "skills")
 	}

@@ -20,3 +20,6 @@ func (t *Tree) End() {
 	killTree(t.c, t.j)
 	t.j.release()
 }
+
+// Release lets go of a process that ended by itself.
+func (t *Tree) Release() { t.j.release() }

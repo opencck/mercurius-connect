@@ -140,6 +140,26 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.fileRead(ctx, s, params)
 			}
+		case "explore.list":
+			if ex != nil {
+				return ex.exploreList(ctx, params)
+			}
+		case "explore.about":
+			if ex != nil {
+				return ex.exploreAbout(ctx, params)
+			}
+		case "explore.find":
+			if ex != nil {
+				return ex.exploreFind(ctx, params)
+			}
+		case "explore.read":
+			if ex != nil {
+				return ex.exploreRead(ctx, s, params)
+			}
+		case "git.read":
+			if ex != nil {
+				return ex.gitRead(ctx, s, params)
+			}
 		case "file.write":
 			if ex != nil {
 				return ex.fileWrite(ctx, s, params)
