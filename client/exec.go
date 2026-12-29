@@ -68,6 +68,8 @@ type Exec struct {
 	looks chan struct{}
 	// looked is when the person was last told that the folders are looked at
 	looked *atomic.Int64
+	// the folders the explorer has watched
+	live *lives
 	// connections through the network of the machine at once, and the directions allowed
 	conns    chan struct{}
 	rules    network.Rules
@@ -94,7 +96,7 @@ func NewExec(p shell.Policy, tell func(Event)) *Exec {
 		tell = func(Event) {}
 	}
 	rules, err := network.Parse(p.Network)
-	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers), looks: make(chan struct{}, MaxLooks), looked: &atomic.Int64{},
+	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers), looks: make(chan struct{}, MaxLooks), looked: &atomic.Int64{}, live: &lives{dirs: map[string]*watching{}},
 		conns: make(chan struct{}, MaxConns), rules: rules, rulesErr: err, paused: &atomic.Bool{},
 		mcpSlots: make(chan struct{}, MaxMCP), mcp: &mcpRunning{trees: map[*shell.Tree]struct{}{}},
 		jobs: newCommands(), notify: func(string, map[string]any) {}}
@@ -160,7 +162,7 @@ func (e *Exec) Capabilities() []string {
 	}
 	out = append(out, "files", "changes", "settings")
 	if e.Work != "" || len(e.Policy.Projects) > 0 {
-		out = append(out, "explore")
+		out = append(out, "explore", "explore.edit", "explore.watch")
 		if gitread.Git() != "" {
 			out = append(out, "git", "git.act")
 		}

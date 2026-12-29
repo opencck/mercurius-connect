@@ -16,6 +16,8 @@ import (
 
 // Bounds of the explorer: a person looks at the folders of the machine in the app of the agent.
 const (
+	// MaxLive is how many folders of the explorer are watched at once
+	MaxLive = 64
 	// MaxFolders one call reads
 	MaxFolders = 16
 	// MaxFolderEntries told of one folder; the rest is counted

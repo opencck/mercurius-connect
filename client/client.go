@@ -156,6 +156,14 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.exploreRead(ctx, s, params)
 			}
+		case "explore.write", "explore.folder", "explore.move", "explore.drop":
+			if ex != nil {
+				return ex.exploreEdit(ctx, strings.TrimPrefix(method, "explore."), params)
+			}
+		case "explore.watch":
+			if ex != nil {
+				return ex.exploreWatch(s, params)
+			}
 		case "git.read":
 			if ex != nil {
 				return ex.gitRead(ctx, s, params)
