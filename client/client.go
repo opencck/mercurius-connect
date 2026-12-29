@@ -160,6 +160,10 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.gitRead(ctx, s, params)
 			}
+		case "git.act":
+			if ex != nil {
+				return ex.gitAct(ctx, params)
+			}
 		case "file.write":
 			if ex != nil {
 				return ex.fileWrite(ctx, s, params)

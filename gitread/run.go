@@ -38,7 +38,7 @@ const (
 // settings that would start a program or change what git prints, off for every command.
 var settings = []string{
 	"safe.directory=*",
-	"core.fsmonitor=false", "core.hooksPath=/dev/null", "core.pager=cat", "core.untrackedCache=false", "core.logAllRefUpdates=false",
+	"core.fsmonitor=false", "core.hooksPath=/dev/null", "core.pager=cat", "core.untrackedCache=false", "core.logAllRefUpdates=false", "core.alternateRefsCommand=true",
 	"diff.external=", "log.showSignature=false", "commit.gpgSign=false", "submodule.recurse=false", "color.ui=false", "gc.auto=0", "maintenance.auto=false",
 }
 
@@ -111,16 +111,38 @@ func (r *room) Write(p []byte) (int, error) {
 	return r.b.Write(p)
 }
 
+// call is how a command goes: its input, whether what it says of errors is kept with the rest, and for how long.
+type call struct {
+	in     []byte
+	errors bool
+	time   time.Duration
+}
+
 // run starts git with a list of arguments and returns what it printed and its exit: late — the time ran out, full — the
 // room did.
 func run(ctx context.Context, git, dir string, env []string, max int, args ...string) ([]byte, int) {
-	ctx, stop := context.WithTimeout(ctx, oneFor)
+	return start(ctx, git, dir, env, max, call{time: oneFor}, args...)
+}
+
+func start(ctx context.Context, git, dir string, env []string, max int, how call, args ...string) ([]byte, int) {
+	ctx, stop := context.WithTimeout(ctx, how.time)
 	defer stop()
 	cmd := exec.Command(git, args...)
 	cmd.Dir, cmd.Env = dir, env
 	enough := make(chan struct{})
-	out := &room{max: max, over: func() { close(enough) }}
+	out := &room{max: max, over: func() {
+		// a command that changes something goes to its end, whatever it says
+		if !how.errors {
+			close(enough)
+		}
+	}}
 	cmd.Stdout = out
+	if how.errors {
+		cmd.Stderr = out
+	}
+	if how.in != nil {
+		cmd.Stdin = bytes.NewReader(how.in)
+	}
 	cmd.WaitDelay = 5 * time.Second
 	shell.Group(cmd)
 	if err := cmd.Start(); err != nil {
@@ -134,7 +156,7 @@ func run(ctx context.Context, git, dir string, env []string, max int, args ...st
 		tree.Release()
 		var exit *exec.ExitError
 		switch {
-		case out.full:
+		case out.full && !how.errors:
 			return out.b.Bytes(), full
 		case err == nil:
 			return out.b.Bytes(), 0
@@ -153,7 +175,7 @@ func run(ctx context.Context, git, dir string, env []string, max int, args ...st
 	}
 }
 
-// own reads the inert settings of the person, once in a while: they change seldom.
+// own keeps the inert settings of the person, key=value, for a while: they change seldom.
 var own = struct {
 	sync.Mutex
 	at   time.Time
@@ -181,7 +203,7 @@ func personal(ctx context.Context, git string) []string {
 			if !has {
 				value = "true"
 			}
-			args = append(args, "-c", key+"="+value)
+			args = append(args, key+"="+value)
 		}
 	}
 	// a question that was cut short says nothing of the settings

@@ -3,6 +3,8 @@ package gitread
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"io/fs"
 	"os"
@@ -174,9 +176,9 @@ func enter(ctx context.Context, p shell.Policy, git, root, path string) *repo {
 	if _, err := os.Lstat(filepath.Join(real, ".git")); err != nil {
 		return nil
 	}
-	args := personal(ctx, git)
+	args := []string{}
 	for _, s := range settings {
-		args = append(slices.Clip(args), "-c", s)
+		args = append(args, "-c", s)
 	}
 	r := &repo{ctx: ctx, git: git, at: real, env: clean(), args: append(args, "--no-pager")}
 	if top := r.line("rev-parse", "--show-toplevel"); top == "" || !same(top, real) {
@@ -191,12 +193,26 @@ func enter(ctx context.Context, p shell.Policy, git, root, path string) *repo {
 	if !lent(p, r.line("rev-parse", "--path-format=absolute", "--git-path", "objects"), 0) {
 		return nil
 	}
-	// the filters of the repository are programs: each is left with no command
-	out, _ := r.ask(100_000, "config", "--name-only", "-z", "--get-regexp", `^filter\.`)
+	// the filters of the repository are programs: each is left with no command; a hook may be a setting too, and
+	// core.hooksPath is not about those
+	out, code := r.ask(100_000, "config", "--name-only", "-z", "--get-regexp", `^(filter|hook)\.|`+inert)
+	if code == late || code == full {
+		return nil
+	}
 	n := 0
+	chosen := map[string]bool{}
 	for _, key := range strings.Split(string(out), "\x00") {
 		value := ""
 		switch {
+		case strings.HasPrefix(key, "core."):
+			chosen[key] = true
+			continue
+		case strings.HasPrefix(key, "hook."):
+			at := strings.LastIndexByte(key, '.')
+			if at < len("hook.") {
+				continue
+			}
+			key, value = key[:at]+".enabled", "false"
 		case strings.HasSuffix(key, ".clean"), strings.HasSuffix(key, ".smudge"), strings.HasSuffix(key, ".process"):
 		case strings.HasSuffix(key, ".required"):
 			value = "false"
@@ -210,6 +226,14 @@ func enter(ctx context.Context, p shell.Policy, git, root, path string) *repo {
 		}
 	}
 	r.env = append(r.env, "GIT_CONFIG_COUNT="+strconv.Itoa(n))
+	// what the repository says itself goes before the settings of the person
+	theirs := []string{}
+	for _, one := range personal(ctx, git) {
+		if key, _, _ := strings.Cut(one, "="); !chosen[key] {
+			theirs = append(theirs, "-c", one)
+		}
+	}
+	r.args = append(theirs, r.args...)
 	return r
 }
 
@@ -332,10 +356,64 @@ func whole(out []byte, code int) []byte {
 
 func end(code int) string { return "end" + strconv.Itoa(code) + "\x00" }
 
+// mark is a print of what is in the index and not in the commit; "" — git did not tell.
+func (r *repo) mark() string {
+	out, code := r.ask(treeMax, "diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty")
+	if code != 0 {
+		return ""
+	}
+	sum := sha256.Sum256(out)
+	return hex.EncodeToString(sum[:])
+}
+
+// away — on Windows a folder on the way to the path, or the path itself, is a junction or a link: git takes a junction
+// for a folder and goes through it, wherever it leads.
+func (r *repo) away(path string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	at := r.at
+	for _, part := range strings.Split(strings.Trim(path, "/"), "/") {
+		at = filepath.Join(at, part)
+		if st, err := os.Stat(at); err != nil || !st.IsDir() {
+			return false
+		}
+		if st, err := os.Lstat(at); err == nil && st.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// inside leaves out the new files behind a junction: they are not of this repository.
+func (r *repo) inside(out []byte) []byte {
+	if runtime.GOOS != "windows" {
+		return out
+	}
+	known, kept := map[string]bool{}, make([]byte, 0, len(out))
+	for _, one := range bytes.SplitAfter(out, []byte{0}) {
+		if bytes.HasPrefix(one, []byte("? ")) || bytes.HasPrefix(one, []byte("! ")) {
+			dir := string(one[2 : len(one)-1])
+			dir = dir[:strings.LastIndexByte(strings.TrimSuffix(dir, "/"), '/')+1]
+			gone, seen := known[dir]
+			if !seen {
+				gone = dir != "" && r.away(dir)
+				known[dir] = gone
+			}
+			if gone {
+				continue
+			}
+		}
+		kept = append(kept, one...)
+	}
+	return kept
+}
+
 // status — the first part is the snapshots of a repository: on a machine there are none.
 func (r *repo) status() []byte {
+	mark := r.mark()
 	out, code := r.ask(roomMax, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=dirty", "--find-renames")
-	out = whole(out, code)
+	out = r.inside(whole(out, code))
 	for i, n := 0, 0; i < len(out); i++ {
 		if out[i] == 0 {
 			if n++; n > recordsMax {
@@ -344,7 +422,7 @@ func (r *repo) status() []byte {
 			}
 		}
 	}
-	return slices.Concat([]byte{0}, out, []byte(end(code)))
+	return slices.Concat([]byte("\x00# index "+mark+"\x00"), out, []byte(end(code)))
 }
 
 // parents finds a commit by its hash and its first parent, the empty tree before the first one.
@@ -387,6 +465,9 @@ func (r *repo) diff(q Question) ([]byte, int) {
 			return nil, NoSuch
 		}
 		against = append(against, c)
+	}
+	if q.Base != "staged" && q.Base != "parent" && r.away(q.Path) {
+		return nil, NoSuch
 	}
 	names := []string{q.Path}
 	renames := []string{"--no-renames"}

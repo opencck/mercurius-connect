@@ -162,7 +162,7 @@ func (e *Exec) Capabilities() []string {
 	if e.Work != "" || len(e.Policy.Projects) > 0 {
 		out = append(out, "explore")
 		if gitread.Git() != "" {
-			out = append(out, "git")
+			out = append(out, "git", "git.act")
 		}
 	}
 	if !e.NoSkills {

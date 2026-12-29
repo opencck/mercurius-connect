@@ -100,6 +100,7 @@ func TestTheExplorerReadsAFolderOfAProjectAndNoOther(t *testing.T) {
 	for method, params := range map[string]map[string]any{
 		"explore.list": {"dir": other, "paths": []string{""}}, "explore.about": {"dir": other, "path": "a"}, "explore.find": {"dir": other, "query": "a"},
 		"explore.read": {"dir": project, "path": "../other/a", "stream": 3, "max": 0}, "git.read": {"dir": other, "op": "repos", "stream": 5},
+		"git.act": {"dir": other, "op": "stage", "paths": []string{"a"}},
 	} {
 		if n, ok := params["stream"].(int); ok {
 			_, _ = server.OpenStream(uint32(n))
@@ -111,6 +112,9 @@ func TestTheExplorerReadsAFolderOfAProjectAndNoOther(t *testing.T) {
 	ex.SetPaused(true)
 	if err := server.Request(ctx, "explore.list", map[string]any{"dir": project, "paths": []string{""}}, nil); err == nil {
 		t.Error("the pause does not hold the explorer")
+	}
+	if err := server.Request(ctx, "git.act", map[string]any{"dir": project, "op": "stage", "paths": []string{"src/a.txt"}}, nil); err == nil || !strings.Contains(err.Error(), "-32010") {
+		t.Error("the pause does not hold git", err)
 	}
 }
 
@@ -143,6 +147,16 @@ func TestGitIsReadThroughAStream(t *testing.T) {
 	}
 	if exit, out := ask(1, map[string]any{"op": "status"}); exit != 0 || !strings.Contains(out, "? src/a.txt\x00") {
 		t.Error(exit, out)
+	}
+	var done struct {
+		Exit int
+		Out  string
+	}
+	if err := server.Request(ctx, "git.act", map[string]any{"dir": project, "op": "stage", "paths": []string{"src/a.txt"}}, &done); err != nil || done.Exit != 0 {
+		t.Error(done, err)
+	}
+	if _, out := ask(7, map[string]any{"op": "status"}); !strings.Contains(out, "1 A. ") {
+		t.Error(out)
 	}
 	if exit, out := ask(3, map[string]any{"op": "status", "repo": "src"}); exit != gitread.NoRepo || out != "" {
 		t.Error(exit, out)

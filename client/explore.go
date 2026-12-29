@@ -3,7 +3,9 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/opencck/mercurius-connect/files"
@@ -176,4 +178,41 @@ func (e *Exec) gitRead(ctx context.Context, s *protocol.Session, params json.Raw
 		_ = st.CloseWrite(bg)
 	}()
 	return map[string]any{"exit": exit, "size": len(out)}, nil
+}
+
+// gitAct changes a repository for the person at the app: each deed is told here, whatever it is.
+//
+// spec: brief/connections.md#действия-git-на-машине
+func (e *Exec) gitAct(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Dir string `json:"dir"`
+		gitread.Deed
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	root, done, err := e.look(ctx, p.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	line := "git " + p.Op + " in " + visible(filepath.Join(p.Dir, p.Repo))
+	if p.Op != "remotes" {
+		about := ""
+		if n := len(p.Paths); n > 0 {
+			about = fmt.Sprintf(": %d files, %s", n, visible(p.Paths[0]))
+		}
+		if p.URL != "" {
+			about = ": " + visible(p.URL)
+		}
+		e.tell(Event{Line: line + about})
+	}
+	out, exit, err := gitread.Act(ctx, e.Policy, root, p.Deed)
+	if err != nil {
+		return nil, e.failure("git", "write", p.Dir, err)
+	}
+	if p.Op != "remotes" {
+		e.tell(Event{Done: true, Line: fmt.Sprintf("%s: exit %d", line, exit)})
+	}
+	return map[string]any{"exit": exit, "out": strings.ToValidUTF8(out, "?")}, nil
 }
