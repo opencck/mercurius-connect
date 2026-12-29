@@ -161,6 +161,69 @@ func TestCommits(t *testing.T) {
 	}
 }
 
+func TestBranchesAndTheirComparison(t *testing.T) {
+	at := made(t)
+	at.write("a.txt", "one\ntwo\n")
+	first := at.commit("first")
+	at.git("checkout", "-qb", "side")
+	at.write("a.txt", "one\ntwo\nthree\n")
+	side := at.commit("on side")
+	at.git("checkout", "-q", "main")
+	at.write("m", "m\n")
+	main := at.commit("on main")
+	at.git("tag", "-a", "-m", "note", "v1")
+
+	out := at.has(Question{Op: "branches"}, "refs/heads/main|"+main+"|commit|", "|on main|*|", "refs/heads/side|"+side+"|commit|", "refs/tags/v1|"+main+"|commit|", "end0|")
+	if strings.Count(out, "|commit|") != 3 {
+		t.Error(out)
+	}
+	if out := at.has(Question{Op: "compare", From: main, Revision: side}, first+"|1\t1|", " M|a.txt|", "1\t0\ta.txt|"); strings.Contains(out, "|m|") {
+		t.Error("what the other branch got is no change of this one", out)
+	}
+	at.has(Question{Op: "diff", Path: "a.txt", Base: first, Revision: side}, "+three")
+	if out := at.has(Question{Op: "log", From: side, Without: main}, "on side"); strings.Count(out, "|Ann|") != 1 {
+		t.Error(out)
+	}
+	// a commit asked for by its hash is found, whatever else the list is of
+	for _, q := range []Question{{Op: "log", All: true, Query: first}, {Op: "log", From: side, Without: main, Query: first}} {
+		if out := at.has(q); !strings.Contains(out, "|"+first+"|") || strings.Count(out, "|Ann|") != 1 {
+			t.Errorf("%+v: %q", q, out)
+		}
+	}
+	if out := at.has(Question{Op: "log", All: true}); strings.Count(out, "|Ann|") != 3 {
+		t.Error(out)
+	}
+	for _, q := range []Question{{Op: "compare", From: main, Revision: strings.Repeat("1", 40)}, {Op: "log", Without: strings.Repeat("1", 40)}, {Op: "diff", Path: "a.txt", Base: first, Revision: strings.Repeat("1", 40)}} {
+		if _, code := at.ask(q); code != NoSuch {
+			t.Errorf("%+v: %d", q, code)
+		}
+	}
+}
+
+func TestAuthorsOfLines(t *testing.T) {
+	at := made(t)
+	at.write("a.txt", "one\ntwo\n")
+	first := at.commit("first")
+	at.write("a.txt", "one\n2\n")
+	second := at.commit("second")
+	at.write("a.txt", "one\n2\nthree\n")
+	at.write("other", "o\n")
+	at.write("skip", first+"\n")
+	at.git("config", "blame.ignoreRevsFile", "skip")
+	at.has(Question{Op: "blame", Path: "a.txt"}, first+" 1 1 1\nauthor Ann", second+" 2 2 1\n", strings.Repeat("0", 40)+" 3 3 1\n", "summary second\n", "end0\n")
+	for _, path := range []string{"other", "none", ".git"} {
+		if _, code := at.ask(Question{Op: "blame", Path: path}); code != NoSuch {
+			t.Error(path, code)
+		}
+	}
+	for _, list := range []string{filepath.ToSlash(filepath.Join(t.TempDir(), "x")), "../x", "//host/share/x", "~/x"} {
+		at.git("config", "blame.ignoreRevsFile", list)
+		if _, code := at.ask(Question{Op: "blame", Path: "a.txt"}); code != NoSuch {
+			t.Error("a list outside the repository was opened", list)
+		}
+	}
+}
+
 func TestAFolderIsNoFile(t *testing.T) {
 	at := made(t)
 	at.write("conf/.env", "KEY=1\n")
@@ -214,7 +277,8 @@ func TestAHostileRepositoryStartsNothingAndLeadsNowhere(t *testing.T) {
 func TestBadQuestionsAreRefused(t *testing.T) {
 	at := made(t)
 	for _, q := range []Question{{Op: "gc"}, {Op: "status", Repo: "../x"}, {Op: "diff", Path: "a", Base: "--output=x"}, {Op: "diff", Base: "head"}, {Op: "diff", Path: "a", Base: "parent", Revision: "main"},
-		{Op: "file", Path: "a", Revision: "main"}, {Op: "log", From: "HEAD~1"}, {Op: "log", Skip: -1}, {Op: "log", Path: "a", Skip: skipInPath + 1}, {Op: "log", Query: "a\nb"}, {Op: "commit", Revision: "HEAD"}} {
+		{Op: "file", Path: "a", Revision: "main"}, {Op: "log", From: "HEAD~1"}, {Op: "log", Skip: -1}, {Op: "log", Path: "a", Skip: skipInPath + 1}, {Op: "log", Query: "a\nb"}, {Op: "commit", Revision: "HEAD"},
+		{Op: "log", Without: "main"}, {Op: "log", All: true, Path: "a"}, {Op: "compare", From: "main", Revision: strings.Repeat("1", 40)}, {Op: "blame"}, {Op: "blame", Path: "../a"}, {Op: "diff", Path: "a", Base: "head", Revision: strings.Repeat("1", 40)}} {
 		if _, _, err := Read(context.Background(), at.p, at.root, q); err == nil {
 			t.Errorf("%+v was taken", q)
 		}

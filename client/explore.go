@@ -160,7 +160,7 @@ func (e *Exec) gitRead(ctx context.Context, s *protocol.Session, params json.Raw
 		return nil, err
 	}
 	defer done()
-	if p.Op == "diff" || p.Op == "file" {
+	if p.Op == "diff" || p.Op == "file" || p.Op == "blame" {
 		// what a file holds is told each time, as when the file itself is sent
 		e.tell(Event{Done: true, Line: "git " + p.Op + " of " + visible(filepath.Join(p.Dir, p.Repo, p.Path))})
 	}

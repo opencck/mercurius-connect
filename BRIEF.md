@@ -182,7 +182,7 @@ SHA-256, DER в base64.
 Человек смотрит каталоги машины в [обозревателе файлов](https://github.com/opencck/mercurius/blob/master/brief/client-app.md#обозреватель-файлов)
 приложения агента (с `v0.10.0`). Возможность `explore` — когда есть рабочий каталог или каталог проекта; `git` — когда к
 тому же найден `git` не старше 2.32; `git.act` — там же, с `v0.11.0`; `explore.edit` и `explore.watch` — с
-`v0.12.0`.
+`v0.12.0`; `git.branches` — вопросы `branches`, `compare`, `blame` и поля `all`, `without`, с `v0.13.0`.
 
 - `dir` у всех методов — только рабочий каталог или каталог проекта из `projects`; иной — `-32010`. Пути — от него,
   через `/`, каждая часть — имя; выход по ссылке за `dir` или за `files` — отказ. На паузе — отказ.
@@ -194,13 +194,15 @@ SHA-256, DER в base64.
 - `explore.read` `{"dir","path","stream","max"}` → `{"size","sha256"}`, как `file.read`; путь — уже настоящий, ссылка на
   нём — отказ.
 - `git.read` `{"dir","stream","op","repo", …}` → `{"exit","size"}`, вывод git (до 4 МБ) — в поток. `op`: `repos`,
-  `status`, `diff`, `file`, `log`, `commit`; остальные поля — `path`, `base`, `revision`, `from`, `skip`, `query`, `by` —
-  проверяются. `exit` 3 — нет репозитория, 4 — нет файла или коммита. Команды составляет клиент, вывод — той же формы,
+  `status`, `diff`, `file`, `log`, `commit`, `branches`, `compare`, `blame`; остальные поля — `path`, `base`, `revision`, `from`,
+  `skip`, `query`, `by`, `all`, `without` — проверяются, ветка — только хешем. `exit` 3 — нет репозитория, 4 — нет файла или коммита. Команды составляет клиент, вывод — той же формы,
   что у вопросов песочницы.
 - **Репозиторий — недоверенные данные:** git запускается списком аргументов, без переменных `GIT_*`, без системных
   настроек и настроек пользователя, кроме безобидных (`core.autocrlf`, `core.eol`, `core.excludesFile` и ещё трёх), без
   хуков, фильтров, `textconv`, внешнего diff, `fsmonitor`, пейджера и сети. Каталог git, рабочий каталог и хранилища, у
   которых репозиторий берёт объекты (`objects/info/alternates`), — внутри `files`, иначе это папка без git.
+- `blame` не читает список имён, а список коммитов, которые надо пропускать (`blame.ignoreRevsFile`), — только из самого
+  репозитория: git открывает каждый названный файл, поэтому путь наружу — отказ.
 - `git.act` `{"dir","op","repo", …}` → `{"exit","out"}`, `out` — до 4000 байт того, что напечатал git. `op`: `stage`,
   `unstage`, `restore` (`paths`, у отката `to`: `index|head`), `commit` (`message`, `head`, запасные `author` и `mail`),
   `remotes`, `remote.set`, `remote.drop`, `fetch`, `pull`, `push` (`name`, `url`, `branch`, `head`). `exit`: 3 — нет

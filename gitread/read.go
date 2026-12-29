@@ -33,10 +33,13 @@ const (
 	textMax    = 524_288
 	page       = 100
 	messageMax = 16_384
+	branchMax  = 300
 	skipMax    = 100_000
 	skipInPath = 5_000
 	filtersMax = 200
 	fields     = "%H%x00%P%x00%an%x00%ae%x00%at%x00%D%x00%s"
+	// a tag stands for its commit
+	branchFields = "%(refname)%00%(if)%(*objectname)%(then)%(*objectname)%00%(*objecttype)%00%(*committerdate:unix)%00%(*contents:subject)%(else)%(objectname)%00%(objecttype)%00%(committerdate:unix)%00%(contents:subject)%(end)%00%(HEAD)%00"
 )
 
 // Exits of a question: there is no such repository; there is no such file, commit or name.
@@ -54,7 +57,7 @@ var (
 	passed = []string{"node_modules", "vendor", ".cache", ".local", ".npm", ".venv"}
 )
 
-// Question of the explorer. Op is repos, status, diff, file, log or commit; the rest — what the question needs.
+// Question of the explorer. Op is repos, status, diff, file, log, commit, branches, compare or blame; the rest — what the question needs.
 type Question struct {
 	Op       string `json:"op"`
 	Repo     string `json:"repo"`
@@ -65,6 +68,9 @@ type Question struct {
 	Skip     int    `json:"skip"`
 	Query    string `json:"query"`
 	By       string `json:"by"`
+	// of a log: down from every branch and tag; not what this commit has behind it
+	All     bool   `json:"all"`
+	Without string `json:"without"`
 }
 
 // repo is a repository entered: its folder and how git is asked there.
@@ -120,6 +126,12 @@ func Read(ctx context.Context, p shell.Policy, root string, q Question) ([]byte,
 		out, code = r.log(q)
 	case "commit":
 		out, code = r.commit(q)
+	case "branches":
+		out = r.branches()
+	case "compare":
+		out, code = r.compare(q)
+	case "blame":
+		out, code = r.blame(q)
 	}
 	return out, code, nil
 }
@@ -132,14 +144,21 @@ func (q Question) good() bool {
 		}
 	}
 	switch q.Op {
-	case "status":
+	case "status", "branches":
 		return true
+	case "compare":
+		return hash.MatchString(q.From) && hash.MatchString(q.Revision)
+	case "blame":
+		return q.Path != ""
 	case "diff":
 		if q.Path == "" {
 			return false
 		}
 		if q.Base == "parent" {
 			return hash.MatchString(q.Revision)
+		}
+		if q.Revision != "" {
+			return hash.MatchString(q.Base) && hash.MatchString(q.Revision)
 		}
 		return q.Base == "index" || q.Base == "staged" || q.Base == "head" || hash.MatchString(q.Base)
 	case "file":
@@ -148,6 +167,9 @@ func (q Question) good() bool {
 		most := skipMax
 		if q.Path != "" {
 			most = skipInPath
+		}
+		if q.Without != "" && !hash.MatchString(q.Without) || q.All && (q.Without != "" || q.Path != "") {
+			return false
 		}
 		return (q.From == "" || hash.MatchString(q.From)) && q.Skip >= 0 && q.Skip <= most && len(q.Query) <= 800 && utf8.ValidString(q.Query) && !strings.ContainsFunc(q.Query, unicode.IsControl)
 	case "commit":
@@ -465,8 +487,15 @@ func (r *repo) diff(q Question) ([]byte, int) {
 			return nil, NoSuch
 		}
 		against = append(against, c)
+		if q.Revision != "" {
+			to, _ := r.parents(q.Revision)
+			if to == "" {
+				return nil, NoSuch
+			}
+			against = append(against, to)
+		}
 	}
-	if q.Base != "staged" && q.Base != "parent" && r.away(q.Path) {
+	if q.Base != "staged" && q.Revision == "" && r.away(q.Path) {
 		return nil, NoSuch
 	}
 	names := []string{q.Path}
@@ -532,6 +561,19 @@ func (r *repo) log(q Question) ([]byte, int) {
 			in = "--author="
 		}
 		which = append(which, "-i", "--fixed-strings", in+q.Query)
+	}
+	if q.All {
+		which = append(which, "HEAD", "--branches", "--remotes", "--tags")
+	}
+	if q.Without != "" {
+		c := r.line("rev-parse", "-q", "--verify", q.Without+"^{commit}")
+		if c == "" {
+			return nil, NoSuch
+		}
+		which = append(which, "^"+c)
+	}
+	if q.Query != "" {
+		// a commit asked for by its hash is found whatever else the list is of
 		if begin.MatchString(q.Query) {
 			if c := r.line("rev-parse", "-q", "--verify", q.Query+"^{commit}"); c != "" {
 				which = []string{c, "-n", "1", "--skip=" + strconv.Itoa(q.Skip)}
@@ -561,4 +603,59 @@ func (r *repo) commit(q Question) ([]byte, int) {
 	message, _ := r.ask(messageMax+1, "log", "-n", "1", "--no-walk", "--format=%B", "--no-mailmap", c)
 	changed, _ := r.ask(roomMax, slices.Concat([]string{"diff-tree", "-r", "-z", "-M", "-l400", "--raw", "--numstat", "--no-commit-id"}, plain, []string{"--ignore-submodules=dirty", p, c})...)
 	return slices.Concat(about, message, []byte{0}, changed), 0
+}
+
+// branches are told with the tags, the latest first.
+func (r *repo) branches() []byte {
+	out, code := r.ask(1_000_000, "for-each-ref", "--sort=-creatordate", "--count="+strconv.Itoa(branchMax+1), "--format="+branchFields, "refs/heads", "refs/remotes", "refs/tags")
+	return append(whole(out, code), []byte(end(code))...)
+}
+
+// compare tells what came to the revision since it went its own way from the other commit.
+func (r *repo) compare(q Question) ([]byte, int) {
+	from, _ := r.parents(q.From)
+	to, _ := r.parents(q.Revision)
+	if from == "" || to == "" {
+		return nil, NoSuch
+	}
+	found, code := r.ask(10_000, "merge-base", from, to)
+	if code > 1 {
+		// not found in time is not the same as none
+		return nil, NoSuch
+	}
+	base, _, _ := strings.Cut(strings.TrimRight(string(found), "\r\n"), "\n")
+	counts := r.line("rev-list", "--left-right", "--count", from+"..."+to)
+	against := base
+	if against == "" {
+		against = from
+	}
+	changed, _ := r.ask(roomMax, slices.Concat([]string{"diff-tree", "-r", "-z", "-M", "-l400", "--raw", "--numstat", "--no-commit-id"}, plain, []string{"--ignore-submodules=dirty", against, to})...)
+	return slices.Concat([]byte(base+"\x00"+counts+"\x00"), changed), 0
+}
+
+// blame tells who wrote each line of a file as it lies here. A list of names is a file anywhere, so none is read; git
+// opens every list of commits to pass over that the repository names, so one that is not a path inside it ends the
+// question.
+func (r *repo) blame(q Question) ([]byte, int) {
+	at := filepath.Join(r.at, filepath.FromSlash(q.Path))
+	if st, err := os.Lstat(at); err != nil || !st.Mode().IsRegular() || st.Size() > textMax || r.away(q.Path) {
+		return nil, NoSuch
+	}
+	if _, code := r.ask(10_000, "ls-files", "--error-unmatch", "--", q.Path); code != 0 {
+		return nil, NoSuch
+	}
+	lists, code := r.ask(10_000, "config", "-z", "--get-all", "blame.ignoreRevsFile")
+	if code > 1 {
+		return nil, NoSuch
+	}
+	for _, list := range strings.Split(string(lists), "\x00") {
+		if _, err := files.Below(".", list); list != "" && (err != nil || list[0] == '~' || list[0] == '%' || r.away(filepath.ToSlash(list))) {
+			return nil, NoSuch
+		}
+	}
+	out, code := r.ask(roomMax, "-c", "blame.ignoreRevsFile=", "-c", "mailmap.file="+os.DevNull, "-c", "mailmap.blob=", "blame", "--incremental", "--no-textconv", "--", q.Path)
+	if code == late || code == full {
+		out = out[:bytes.LastIndexByte(out, '\n')+1]
+	}
+	return append(out, []byte("end"+strconv.Itoa(code)+"\n")...), 0
 }

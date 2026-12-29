@@ -48,7 +48,7 @@ folder is dropped with a line in the output.
 says so. The client tells the agent this folder and the folders of projects at each connection.
 
 **Explorer.** In the app of your agent you can look at the working folder and the folders of projects: the tree, files,
-and, when `git` 2.32+ is installed, changes and history. There you can also commit, discard the changes of a file, fetch,
+and, when `git` 2.32+ is installed, changes, history, branches and who wrote each line. There you can also commit, discard the changes of a file, fetch,
 pull and push: with the access and the name your own git has. You can edit, make, rename and delete files as well: what
 is deleted goes to the recycle bin, and what the bin does not take stays. The client works only inside `files`, starts no program of
 a repository, and prints when the folders are looked at, which file is sent, every edit and everything git is asked to do.
