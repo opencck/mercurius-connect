@@ -52,6 +52,9 @@ and, when `git` 2.32+ is installed, changes, history, branches and who wrote eac
 pull and push: with the access and the name your own git has. You can edit, make, rename and delete files as well: what
 is deleted goes to the recycle bin, and what the bin does not take stays. The client works only inside `files`, starts no program of
 a repository, and prints when the folders are looked at, which file is sent, every edit and everything git is asked to do.
+The folder of a project is also seen and edited by the members who write in that project, and the owner of the agent
+looks at the working folder; files with keys, names with a dot and commits stay yours. Take the folder out of
+`projects` to end it.
 
 With `--screen` (on `join` or `run`) the agent may also see the screen and use the mouse and keyboard (Windows and
 Linux X11): every action is printed, and typing `stop` and Enter ends the sharing. Without the flag the screen is
