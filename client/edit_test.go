@@ -54,6 +54,56 @@ func TestTheExplorerEditsAFolderOfAProjectAndThePersonIsTold(t *testing.T) {
 	}
 }
 
+func TestALongTextComesByParts(t *testing.T) {
+	ex, server, project, other := explored(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if !slices.Contains(ex.Capabilities(), "explore.parts") {
+		t.Fatal(ex.Capabilities())
+	}
+	part := []byte(strings.Repeat("0123456\n", 48<<10))
+	send := func(dir, id string, n int, text []byte) error {
+		return server.Request(ctx, "explore.part", map[string]any{"dir": dir, "id": id, "n": n, "text": text}, nil)
+	}
+	var got struct{ State string }
+	write := map[string]any{"dir": project, "path": "big.txt", "sha256": "", "parts": "one"}
+	if err := server.Request(ctx, "explore.write", write, &got); err == nil {
+		t.Fatal("nothing came")
+	}
+	for n := range 4 {
+		if err := send(project, "one", n, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := server.Request(ctx, "explore.write", write, &got); err != nil || got.State != "done" {
+		t.Fatal(got, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(project, "big.txt")); string(b) != strings.Repeat(string(part), 4) {
+		t.Fatal(len(b))
+	}
+	if err := send(other, "one", 0, part); err == nil {
+		t.Fatal("not a folder of a project")
+	}
+	if err := send(project, "one", 1, part); err == nil {
+		t.Fatal("a part is missing")
+	}
+	var err error
+	for n := 0; n < 40 && err == nil; n++ {
+		err = send(project, "one", n, part)
+	}
+	if err == nil || len(ex.parts.texts) != 0 {
+		t.Fatal("past the longest text", err)
+	}
+	for n := range maxHeld {
+		if err := send(project, string(rune('a'+n)), 0, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := send(project, "z", 0, part); err == nil {
+		t.Fatal("too many at once")
+	}
+}
+
 func TestTheServerIsToldThatAWatchedFolderChanged(t *testing.T) {
 	project := t.TempDir()
 	ex := NewExec(shell.Policy{Files: []string{project}, Projects: map[string]string{"3": project}}, nil)

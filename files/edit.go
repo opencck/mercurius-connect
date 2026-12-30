@@ -16,7 +16,7 @@ import (
 )
 
 // MaxText is the largest text the explorer writes.
-const MaxText = 512 << 10
+const MaxText = 10 << 20
 
 // States an edit ends with; the explorer shows them in words.
 const (

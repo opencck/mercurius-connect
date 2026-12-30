@@ -31,6 +31,82 @@ type watching struct {
 	stop  context.CancelFunc
 }
 
+// maxHeld is how many texts come at once, and holdText — how long one is waited for.
+const (
+	maxHeld  = 4
+	holdText = 2 * time.Minute
+)
+
+// parts are texts too long for one message, by the name the server gave them; explore.write takes them.
+type parts struct {
+	mu    sync.Mutex
+	texts map[string]*held
+}
+
+type held struct {
+	dir   string
+	n     int
+	text  []byte
+	timer *time.Timer
+}
+
+func (h *parts) add(dir, id string, n int, text []byte) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	was := h.texts[id]
+	if n == 0 && was == nil && len(h.texts) < maxHeld {
+		was = &held{dir: dir}
+		was.timer = time.AfterFunc(holdText, func() { h.take(dir, id) })
+		if h.texts == nil {
+			h.texts = map[string]*held{}
+		}
+		h.texts[id] = was
+	}
+	if was == nil || was.dir != dir || was.n != n || len(text) == 0 || len(was.text)+len(text) > files.MaxText {
+		if was != nil {
+			was.timer.Stop()
+			delete(h.texts, id)
+		}
+		return false
+	}
+	was.n++
+	was.text = append(was.text, text...)
+	was.timer.Reset(holdText)
+	return true
+}
+
+func (h *parts) take(dir, id string) ([]byte, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	was := h.texts[id]
+	if was == nil || was.dir != dir {
+		return nil, false
+	}
+	was.timer.Stop()
+	delete(h.texts, id)
+	return was.text, true
+}
+
+// explorePart takes a part of a text that explore.write puts in a file; by itself it changes nothing.
+func (e *Exec) explorePart(params json.RawMessage) (any, error) {
+	var p struct {
+		Dir  string `json:"dir"`
+		ID   string `json:"id"`
+		N    int    `json:"n"`
+		Text []byte `json:"text"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if _, err := e.exploreRoot(p.Dir); err != nil {
+		return nil, err
+	}
+	if p.ID == "" || len(p.ID) > 64 || !e.parts.add(p.Dir, p.ID, p.N, p.Text) {
+		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad part"}
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
 // exploreEdit changes a file for the person at the app: each time it is told here, whatever it is.
 //
 // spec: brief/connections.md#правка-и-слежение-на-машине
@@ -41,9 +117,17 @@ func (e *Exec) exploreEdit(ctx context.Context, op string, params json.RawMessag
 		To     string `json:"to"`
 		Text   []byte `json:"text"`
 		SHA256 string `json:"sha256"`
+		Parts  string `json:"parts"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
+	}
+	if p.Parts != "" {
+		text, whole := e.parts.take(p.Dir, p.Parts)
+		if !whole {
+			return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "no such text"}
+		}
+		p.Text = text
 	}
 	root, done, err := e.look(ctx, p.Dir)
 	if err != nil {

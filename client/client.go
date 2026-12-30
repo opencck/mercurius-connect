@@ -160,6 +160,10 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.exploreEdit(ctx, strings.TrimPrefix(method, "explore."), params)
 			}
+		case "explore.part":
+			if ex != nil {
+				return ex.explorePart(params)
+			}
 		case "explore.watch":
 			if ex != nil {
 				return ex.exploreWatch(s, params)
