@@ -18,13 +18,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
 
 // Limits of one request; the server keeps the same.
 const (
-	MaxCommand  = 5000
 	MaxCwd      = 1024
 	MaxEnv      = 32
 	MaxEnvValue = 4096
@@ -35,6 +35,25 @@ const (
 	// MaxRunning commands at once on one machine; more — busy.
 	MaxRunning = 4
 )
+
+// MaxCommandOf is the longest command of a shell, in bytes. CMD takes a line of 8191 characters with what the client puts
+// before the command; PowerShell gets it in base64 of UTF-16, in the 32767 characters of one process line. Bash on Windows
+// (MSYS) cuts an argument of its command line without a word somewhere over 8100 bytes: the beginning of a command would
+// run as the whole of it. Bytes are never fewer than characters.
+//
+// spec: brief/connections.md#предел-команды
+func MaxCommandOf(shell string) int {
+	switch shell {
+	case "cmd":
+		return 8000
+	case "powershell":
+		return 12000
+	}
+	if runtime.GOOS == "windows" {
+		return 8000
+	}
+	return 16000
+}
 
 // Request is one command: params of the method exec.
 type Request struct {
@@ -79,8 +98,10 @@ func check(r Request, p Policy) error {
 	switch {
 	case r.Shell != "bash" && r.Shell != "cmd" && r.Shell != "powershell":
 		return &Refused{"unknown shell " + r.Shell}
-	case strings.TrimSpace(r.Command) == "" || len(r.Command) > MaxCommand:
-		return &Refused{"the command is empty or longer than 5000 bytes"}
+	case strings.TrimSpace(r.Command) == "":
+		return &Refused{"the command is empty"}
+	case len(r.Command) > MaxCommandOf(r.Shell):
+		return &Refused{fmt.Sprintf("the command is longer than %d bytes", MaxCommandOf(r.Shell))}
 	case r.Timeout < 1 || r.Timeout > MaxTimeout:
 		return &Refused{"the timeout is out of 1..600 seconds"}
 	case r.Output < MinOutput || r.Output > MaxOutput:

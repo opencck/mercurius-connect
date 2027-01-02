@@ -44,3 +44,18 @@ func TestOutputOfCmdAndPowerShellIsUTF8(t *testing.T) {
 		}
 	}
 }
+
+// The longest command of each shell starts: it fits into the one line Windows gives a process, quotes and all.
+func TestTheLongestCommandOfEachShellStarts(t *testing.T) {
+	for shell, parts := range map[string][2]string{"cmd": {"echo ", "\"x"}, "powershell": {"'", "x"}, "bash": {"echo '", "\""}} {
+		if _, err := program(shell); err != nil && shell != "cmd" {
+			continue
+		}
+		end := map[string]string{"cmd": "", "powershell": "'", "bash": "'"}[shell]
+		text := parts[0] + strings.Repeat(parts[1], (MaxCommandOf(shell)-len(parts[0])-len(end))/len(parts[1])) + end
+		res, err := run(t, Request{Shell: shell, Command: text, Timeout: 30, Output: 4096}, Policy{})
+		if err != nil || res.Exit == nil || *res.Exit != 0 || res.Stdout == "" {
+			t.Errorf("%s: %v %q", shell, err, res.Stderr)
+		}
+	}
+}

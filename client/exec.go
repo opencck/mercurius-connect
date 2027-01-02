@@ -165,7 +165,7 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	out = append(out, "files", "files.root", "files.window", "files.resume", "changes", "settings")
+	out = append(out, "files", "files.root", "files.window", "files.resume", "files.expect", "exec.long", "changes", "settings")
 	if e.Work != "" || len(e.Policy.Projects) > 0 {
 		out = append(out, "explore", "explore.edit", "explore.parts", "explore.watch")
 		if gitread.Git() != "" {

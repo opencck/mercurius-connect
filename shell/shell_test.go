@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +132,7 @@ func TestLoaderAndStartupVariablesAreRefused(t *testing.T) {
 }
 
 func TestBadRequestsAreRefusedBeforeRunning(t *testing.T) {
-	long := strings.Repeat("x", MaxCommand+1)
+	long := strings.Repeat("x", MaxCommandOf(native())+1)
 	for _, r := range []Request{
 		{Shell: "zsh", Command: "echo", Timeout: 10, Output: 4096},
 		{Shell: native(), Command: "", Timeout: 10, Output: 4096},
@@ -193,5 +194,33 @@ func TestMaskCoversPowerShellAndNetUse(t *testing.T) {
 		if strings.Contains(Mask(s), "hunter2") {
 			t.Errorf("%s → %s", s, Mask(s))
 		}
+	}
+}
+
+func TestEachShellHasItsLimitInBytes(t *testing.T) {
+	bash := 16000
+	if runtime.GOOS == "windows" {
+		bash = 8000
+	}
+	for shell, limit := range map[string]int{"cmd": 8000, "powershell": 12000, "bash": bash} {
+		ask := func(text string) error {
+			return check(Request{Shell: shell, Command: text, Timeout: 10, Output: 4096}, Policy{})
+		}
+		if err := ask(strings.Repeat("x", limit)); err != nil {
+			t.Errorf("%s: a command of the limit: %v", shell, err)
+		}
+		if err := ask(strings.Repeat("x", limit+1)); err == nil || !strings.Contains(err.Error(), strconv.Itoa(limit)) {
+			t.Errorf("%s: a byte more: %v", shell, err)
+		}
+		if err := ask(strings.Repeat("я", limit/2+1)); err == nil {
+			t.Errorf("%s: characters were counted, not bytes", shell)
+		}
+	}
+}
+
+func TestATildeFolderIsRefused(t *testing.T) {
+	cwd := "~/x"
+	if err := check(Request{Shell: native(), Command: "echo", Cwd: &cwd, Timeout: 10, Output: 4096}, Policy{}); err == nil {
+		t.Fatal("a folder from ~ was taken")
 	}
 }

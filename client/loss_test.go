@@ -51,7 +51,7 @@ func TestCapabilitiesNameTheFilesAndFitTheLimit(t *testing.T) {
 			t.Errorf("%s is too long for the hello", c)
 		}
 	}
-	for _, c := range []string{"files.root", "files.window", "files.resume"} {
+	for _, c := range []string{"files.root", "files.window", "files.resume", "files.expect", "exec.long"} {
 		if !seen[c] {
 			t.Errorf("%s is not named", c)
 		}
