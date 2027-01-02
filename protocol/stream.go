@@ -22,6 +22,8 @@ func (e *ResetError) Error() string { return "stream reset: " + e.Reason }
 type Stream struct {
 	s  *Session
 	id uint32
+	// window is the most bytes in flight in each direction
+	window int
 
 	mu         sync.Mutex
 	sendWindow int
@@ -38,8 +40,8 @@ type Stream struct {
 	localReset  bool
 }
 
-func newStream(s *Session, id uint32) *Stream {
-	return &Stream{s: s, id: id, sendWindow: s.pol.Window, recvAvail: s.pol.Window,
+func newStream(s *Session, id uint32, window int) *Stream {
+	return &Stream{s: s, id: id, window: window, sendWindow: window, recvAvail: window,
 		creditSig: make(chan struct{}, 1), readSig: make(chan struct{}, 1)}
 }
 
@@ -56,7 +58,7 @@ func signal(c chan struct{}) {
 func (st *Stream) addCredit(delta uint32) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if int64(st.sendWindow)+int64(delta) > int64(st.s.pol.Window) {
+	if int64(st.sendWindow)+int64(delta) > int64(st.window) {
 		return violation("credit")
 	}
 	st.sendWindow += int(delta)
@@ -154,7 +156,7 @@ func (st *Stream) Read(ctx context.Context) ([]byte, error) {
 			st.recv = st.recv[1:]
 			st.consumed += len(chunk)
 			credit := 0
-			if st.consumed >= st.s.pol.Window/2 && st.remoteReset == nil && !st.remoteFin && !st.localReset {
+			if st.consumed >= st.window/2 && st.remoteReset == nil && !st.remoteFin && !st.localReset {
 				credit = st.consumed
 				st.consumed = 0
 				st.recvAvail += credit

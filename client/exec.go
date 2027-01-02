@@ -86,6 +86,8 @@ type Exec struct {
 	Admin bool
 	// jobs are the commands with a key: they outlive the link
 	jobs *commands
+	// unfinished are the files a lost link broke half way
+	unfinished *files.Parts
 	// paused by the person at the machine: every request is refused, the link stays
 	paused *atomic.Bool
 	// notify gives a program the same events as lines of JSON (--events)
@@ -101,7 +103,8 @@ func NewExec(p shell.Policy, tell func(Event)) *Exec {
 	return &Exec{Policy: p, tell: tell, slots: make(chan struct{}, shell.MaxRunning), transfers: make(chan struct{}, MaxTransfers), looks: make(chan struct{}, MaxLooks), looked: &atomic.Int64{}, live: &lives{dirs: map[string]*watching{}}, parts: &parts{},
 		conns: make(chan struct{}, MaxConns), rules: rules, rulesErr: err, paused: &atomic.Bool{},
 		mcpSlots: make(chan struct{}, MaxMCP), mcp: &mcpRunning{trees: map[*shell.Tree]struct{}{}},
-		jobs: newCommands(), notify: func(string, map[string]any) {}}
+		unfinished: &files.Parts{Lost: func(err error) bool { return errors.Is(err, protocol.ErrClosed) }},
+		jobs:       newCommands(), notify: func(string, map[string]any) {}}
 }
 
 // WithPolicy is the same client with a policy read again: the limits of what runs at once, the screen and the pause
@@ -162,7 +165,7 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	out = append(out, "files", "files.root", "changes", "settings")
+	out = append(out, "files", "files.root", "files.window", "files.resume", "changes", "settings")
 	if e.Work != "" || len(e.Policy.Projects) > 0 {
 		out = append(out, "explore", "explore.edit", "explore.parts", "explore.watch")
 		if gitread.Git() != "" {

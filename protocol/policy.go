@@ -21,6 +21,9 @@ type Policy struct {
 // MaxText caps a text message after the handshake: JSON-RPC carries parameters, not data.
 const MaxText = 1 << 20
 
+// MaxWindow is the largest window a stream may have, of the link or of its own.
+const MaxWindow = 16 << 20
+
 // MaxPendingRequests caps requests of the other side waiting for our answer.
 const MaxPendingRequests = 64
 
@@ -42,7 +45,7 @@ func (p Policy) Validate() error {
 		return fmt.Errorf("policy: pong %d out of 1..ping", p.Pong)
 	case p.Frame < 1024 || p.Frame > MaxText:
 		return fmt.Errorf("policy: frame %d out of 1 KiB..1 MiB", p.Frame)
-	case p.Window < p.Frame || p.Window > 16<<20:
+	case p.Window < p.Frame || p.Window > MaxWindow:
 		return fmt.Errorf("policy: window %d out of frame..16 MiB", p.Window)
 	case p.Streams < 1 || p.Streams > 256:
 		return fmt.Errorf("policy: streams %d out of 1..256", p.Streams)

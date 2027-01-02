@@ -126,7 +126,7 @@ func (e *Exec) exploreRead(ctx context.Context, s *protocol.Session, params json
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	return e.sendFile(ctx, s, p.Stream, filepath.Join(p.Dir, p.Path), func(ctx context.Context) (*files.Outgoing, error) {
+	return e.sendFile(ctx, s, p.Stream, 0, filepath.Join(p.Dir, p.Path), func(ctx context.Context) (*files.Outgoing, error) {
 		root, err := e.exploreRoot(p.Dir)
 		if err != nil {
 			return nil, err

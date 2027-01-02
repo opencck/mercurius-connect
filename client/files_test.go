@@ -175,3 +175,90 @@ func TestTheClientSaysWhereAFileLands(t *testing.T) {
 		}
 	}
 }
+
+// spec: brief/connections.md#докачка — both sides through the stream: the link breaks, the second request finishes it
+func TestAFileBrokenHalfWayIsFinishedInASecondRequest(t *testing.T) {
+	root := t.TempDir()
+	ex := NewExec(shell.Policy{Files: []string{root}}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	link := func() (*protocol.Session, *pipe) {
+		a, b := pipes()
+		pol := protocol.Policy{Ping: 25, Pong: 10, Frame: 16 << 10, Window: 64 << 10, Streams: 8}
+		server := protocol.NewSession(a, pol, func(context.Context, *protocol.Session, string, json.RawMessage) (any, error) {
+			return nil, protocol.ErrMethodNotFound
+		})
+		machine := protocol.NewSession(b, pol, Handler(ex))
+		go func() { _ = server.Run(ctx) }()
+		go func() { _ = machine.Run(ctx) }()
+		return server, a
+	}
+	data := bytes.Repeat([]byte("0123456789"), 100_000)
+	sum := sha256.Sum256(data)
+	path := filepath.Join(root, "a.bin")
+	params := map[string]any{"path": path, "stream": 1, "size": len(data), "sha256": hex.EncodeToString(sum[:]), "overwrite": true, "window": 1 << 20, "resume": true}
+	offset := func(s *protocol.Session, method string, params map[string]any) int {
+		t.Helper()
+		var a struct {
+			Offset int `json:"offset"`
+		}
+		if err := s.Request(ctx, method, params, &a); err != nil {
+			t.Fatal(err)
+		}
+		return a.Offset
+	}
+
+	server, wire := link()
+	up, err := server.OpenStreamWindow(1, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := offset(server, "file.write", params); got != 0 {
+		t.Fatalf("offset %d", got)
+	}
+	if _, err := up.Write(ctx, data[:400_000]); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	_ = wire.Close(1006, "")
+	time.Sleep(300 * time.Millisecond)
+
+	server, _ = link()
+	up, err = server.OpenStreamWindow(1, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := offset(server, "file.write", params)
+	if from != 400_000 {
+		t.Fatalf("offset %d", from)
+	}
+	if _, err := up.Write(ctx, data[from:]); err != nil {
+		t.Fatal(err)
+	}
+	_ = up.CloseWrite(ctx)
+	if out, err := up.Read(ctx); err != nil || string(out) != `{"size":1000000}` {
+		t.Fatalf("%q %v", out, err)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, data) {
+		t.Fatal("the file is not whole")
+	}
+
+	// the other way: the server has the beginning of the same file
+	down, err := server.OpenStream(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := map[string]any{"path": path, "stream": 3, "max": 0, "offset": 999_990, "expect": hex.EncodeToString(sum[:])}
+	if got := offset(server, "file.read", read); got != 999_990 {
+		t.Fatalf("offset %d", got)
+	}
+	if rest, err := down.Read(ctx); err != nil || string(rest) != "0123456789" {
+		t.Fatalf("%q %v", rest, err)
+	}
+	if err := server.Request(ctx, "file.read", map[string]any{"path": path, "stream": 5, "max": 0, "plain": true, "offset": 5}, nil); err == nil {
+		t.Error("a file of a skill was taken by a part")
+	}
+	if err := server.Request(ctx, "file.read", map[string]any{"path": path, "stream": 7, "max": 0, "window": 32 << 20}, nil); err == nil {
+		t.Error("a window over the cap was taken")
+	}
+}

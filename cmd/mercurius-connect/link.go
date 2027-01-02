@@ -377,14 +377,19 @@ func (r *runner) connect(ctx context.Context, ex *client.Exec) error {
 				_ = s.Notify(ctx, client.SkillsChanged, map[string]string{"dir": dir})
 			})
 		},
-		Busy: ex.Busy,
+		Busy:   ex.Busy,
+		OnLink: (&linkLog{path: filepath.Join(r.dir, "link.log"), max: linkLogMax}).write,
 		OnState: func(state, detail string) {
 			// a loss of a working link goes to actions.log with its reason: a bad network is seen there
 			if state == "offline" && online {
 				ex.Note("the link is lost: " + detail)
 			}
 			online = state == "online" || state == "pending"
-			r.o.event("state", map[string]any{"state": state, "detail": detail})
+			fields := map[string]any{"state": state, "detail": detail}
+			if state == "offline" {
+				fields["reason"] = detail
+			}
+			r.o.event("state", fields)
 		},
 		OnReady: func(rd device.Ready) {
 			r.code = "" // spent: a reload connects without it

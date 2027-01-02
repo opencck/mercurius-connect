@@ -54,7 +54,7 @@ mercurius-connect version
 
 按 Ctrl+C 断开。连接期间也可以输入一个词并回车：`quit`（断开）、`pause`（拒绝智能体的所有请求，但保持连接）、`resume`、`reload`（重新读取 `policy.json` 并重新连接）、`screen-off`（与 `stop` 相同）。
 
-密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取；`--home <文件夹>` 或 `MERCURIUS_CONNECT_HOME` 可以把它们以及 `policy.json` 和 `actions.log` 放到别处。代理取自 `HTTPS_PROXY` 或 `--proxy`。
+密钥和设置保存在用户设置目录（`mercurius-connect/`）中，只有你能读取；`--home <文件夹>` 或 `MERCURIUS_CONNECT_HOME` 可以把它们以及 `policy.json`、`actions.log` 和 `link.log`（断连原因与恢复时间）放到别处。代理取自 `HTTPS_PROXY` 或 `--proxy`。
 
 对于运行客户端的程序（Mercurius 桌面客户端就是这样做的），`--events` 会向 stdout 每行写一个 JSON 对象 — `state`、`ready`、`exec`、`file`、`screen`、`net`、`refused`、`paused`、`error`、`notice` — 给你看的文字则写到 stderr。这些行的协议见 [BRIEF.md](BRIEF.md)。
 

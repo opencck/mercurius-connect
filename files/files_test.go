@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/opencck/mercurius-connect/shell"
 )
@@ -248,5 +250,226 @@ func TestALinkInTheFolderDoesNotLeadAWriteOut(t *testing.T) {
 			t.Fatalf("without the limit the write goes as before: %v", err)
 		}
 		in.Drop()
+	}
+}
+
+func lostLink() *Parts { return &Parts{Lost: func(err error) bool { return errors.Is(err, errLost) }} }
+
+var errLost = errors.New("the link is lost")
+
+// half gives n bytes and then loses the link.
+func half(b []byte) io.Reader { return io.MultiReader(bytes.NewReader(b), failing{}) }
+
+type failing struct{}
+
+func (failing) Read([]byte) (int, error) { return 0, errLost }
+
+func partFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(dir, ".mercurius-*.part"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+// spec: brief/connections.md#докачка
+func TestAPartIsContinuedOnlyForTheSameTargetSizeAndSum(t *testing.T) {
+	p, root := policy(t)
+	ctx := context.Background()
+	data := []byte("0123456789")
+	target := filepath.Join(root, "a")
+	broken := func(ps *Parts) {
+		t.Helper()
+		in, err := ps.Prepare(ctx, p, target, "", 10, sum(data), true)
+		if err != nil || in.Offset() != 0 {
+			t.Fatalf("%v", err)
+		}
+		if _, err := in.Receive(ctx, half(data[:4])); !errors.Is(err, errLost) {
+			t.Fatalf("%v", err)
+		}
+	}
+	ps := lostLink()
+	broken(ps)
+	if len(partFiles(t, root)) != 1 {
+		t.Fatal("the part is not kept")
+	}
+	other := []byte("9876543210")
+	for name, try := range map[string]func() (*Incoming, error){
+		"another path": func() (*Incoming, error) {
+			return ps.Prepare(ctx, p, filepath.Join(root, "b"), "", 10, sum(data), true)
+		},
+		"another sum":  func() (*Incoming, error) { return ps.Prepare(ctx, p, target, "", 10, sum(other), true) },
+		"another size": func() (*Incoming, error) { return ps.Prepare(ctx, p, target, "", 11, sum(data), true) },
+	} {
+		in, err := try()
+		if err != nil || in.Offset() != 0 {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		in.Drop()
+	}
+	in, err := ps.Prepare(ctx, p, target, "", 10, sum(data), true)
+	if err != nil || in.Offset() != 4 {
+		t.Fatalf("offset %d %v", in.Offset(), err)
+	}
+	if n, err := in.Receive(ctx, bytes.NewReader(data[4:])); err != nil || n != 10 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != string(data) {
+		t.Fatalf("%q", got)
+	}
+	if left := partFiles(t, root); len(left) != 0 {
+		t.Fatalf("left %v", left)
+	}
+	// a wrong rest: nothing lands and nothing is kept
+	broken(ps)
+	in, _ = ps.Prepare(ctx, p, target, "", 10, sum(data), true)
+	if _, err := in.Receive(ctx, strings.NewReader("XXXXXX")); err == nil {
+		t.Fatal("a glued file landed")
+	}
+	if left := partFiles(t, root); len(left) != 0 {
+		t.Fatalf("left %v", left)
+	}
+}
+
+func TestAPartTouchedMeanwhileIsDropped(t *testing.T) {
+	p, root := policy(t)
+	ctx := context.Background()
+	data := []byte("0123456789")
+	target := filepath.Join(root, "a")
+	secret := filepath.Join(root, "secret")
+	if err := os.WriteFile(secret, []byte("9999"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, touch := range map[string]func(string) error{
+		"cut":      func(f string) error { return os.Truncate(f, 2) },
+		"longer":   func(f string) error { return os.WriteFile(f, []byte("012345"), 0o600) },
+		"gone":     os.Remove,
+		"a folder": func(f string) error { _ = os.Remove(f); return os.Mkdir(f, 0o755) },
+		"a link":   func(f string) error { _ = os.Remove(f); return os.Symlink(secret, f) },
+	} {
+		ps := lostLink()
+		in, err := ps.Prepare(ctx, p, target, "", 10, sum(data), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = in.Receive(ctx, half(data[:4]))
+		left := partFiles(t, root)
+		if len(left) != 1 {
+			t.Fatalf("%s: %v", name, left)
+		}
+		if err := touch(left[0]); err != nil {
+			if name == "a link" {
+				_ = os.RemoveAll(left[0])
+				continue // no right to make links here
+			}
+			t.Fatal(err)
+		}
+		in, err = ps.Prepare(ctx, p, target, "", 10, sum(data), true)
+		if err != nil || in.Offset() != 0 {
+			t.Errorf("%s: went on from %d %v", name, in.Offset(), err)
+		}
+		if _, err := in.Receive(ctx, bytes.NewReader(data)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if left := partFiles(t, root); len(left) != 0 {
+			t.Errorf("%s: left %v", name, left)
+		}
+	}
+	if got, _ := os.ReadFile(secret); string(got) != "9999" {
+		t.Fatalf("the file behind the link changed: %q", got)
+	}
+}
+
+func TestAResumedWriteChecksThePlaceAgain(t *testing.T) {
+	ctx := context.Background()
+	data := []byte("0123456789")
+	for name, change := range map[string]func(p *shell.Policy, target string) (root string){
+		"the folder is no longer allowed": func(p *shell.Policy, _ string) string { p.Files = []string{t.TempDir()}; return "" },
+		"the file came and overwrite was not asked": func(_ *shell.Policy, target string) string {
+			_ = os.WriteFile(target, []byte("x"), 0o600)
+			return ""
+		},
+		"outside the folder of the grant": func(_ *shell.Policy, target string) string {
+			other := filepath.Join(filepath.Dir(target), "other")
+			_ = os.Mkdir(other, 0o755)
+			return other
+		},
+	} {
+		p, root := policy(t)
+		target := filepath.Join(root, "a")
+		ps := lostLink()
+		in, err := ps.Prepare(ctx, p, target, "", 10, sum(data), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = in.Receive(ctx, half(data[:4]))
+		limit := change(&p, target)
+		var refusal *shell.Refused
+		if _, err := ps.Prepare(ctx, p, target, limit, 10, sum(data), false); !errors.As(err, &refusal) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if left := partFiles(t, root); len(left) != 0 {
+			t.Errorf("%s: left %v", name, left)
+		}
+	}
+}
+
+func TestPartsExpireAndAreNoMoreThanFour(t *testing.T) {
+	p, root := policy(t)
+	ctx := context.Background()
+	data := []byte("0123456789")
+	now := time.Now()
+	ps := lostLink()
+	ps.now = func() time.Time { return now }
+	for i := 0; i < MaxParts+1; i++ {
+		now = now.Add(time.Second)
+		in, err := ps.Prepare(ctx, p, filepath.Join(root, "f"+string(rune('a'+i))), "", 10, sum(data), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = in.Receive(ctx, half(data[:4]))
+	}
+	if n := len(partFiles(t, root)); n != MaxParts {
+		t.Fatalf("%d parts", n)
+	}
+	in, _ := ps.Prepare(ctx, p, filepath.Join(root, "fa"), "", 10, sum(data), true)
+	if in.Offset() != 0 {
+		t.Error("the oldest one was not the one that went")
+	}
+	in.Drop()
+	now = now.Add(PartTTL)
+	ps.Sweep()
+	if n := len(partFiles(t, root)); n != 0 {
+		t.Fatalf("%d parts after their time", n)
+	}
+}
+
+func TestOpenAtGoesOnOnlyWithTheSameSum(t *testing.T) {
+	p, root := policy(t)
+	ctx := context.Background()
+	path := filepath.Join(root, "a")
+	data := []byte("0123456789")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		offset int64
+		expect string
+		want   string
+	}{{4, sum(data), "456789"}, {4, sum([]byte("other")), "0123456789"}, {11, sum(data), "0123456789"}, {0, "", "0123456789"}, {10, sum(data), ""}} {
+		o, err := OpenAt(ctx, p, path, 0, c.offset, c.expect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := o.Send(ctx, &out); err != nil || out.String() != c.want || o.Size != 10 {
+			t.Errorf("%+v: %q %v", c, out.String(), err)
+		}
+	}
+	var refusal *shell.Refused
+	if _, err := OpenAt(ctx, shell.Policy{Files: []string{t.TempDir()}}, path, 0, 4, sum(data)); !errors.As(err, &refusal) {
+		t.Errorf("a file outside the allowed folders: %v", err)
 	}
 }

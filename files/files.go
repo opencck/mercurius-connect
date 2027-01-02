@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -195,6 +196,8 @@ type Outgoing struct {
 	f    *os.File
 	Size int64
 	Sum  string
+	// Offset is where the sending begins: 0, or what the other side has already
+	Offset int64
 }
 
 // Open checks a file and hashes it before anything is sent: the answer to the server carries its size and sum, the
@@ -234,6 +237,23 @@ func Open(ctx context.Context, p shell.Policy, path string, max int64) (*Outgoin
 	return &Outgoing{f: f, Size: n, Sum: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
+// OpenAt is Open for a file the other side has the beginning of: it goes on from offset when the whole file still has the
+// sum expect, and from the beginning otherwise. The checks and the hash are those of Open.
+//
+// spec: brief/connections.md#докачка
+func OpenAt(ctx context.Context, p shell.Policy, path string, max, offset int64, expect string) (*Outgoing, error) {
+	o, err := Open(ctx, p, path, max)
+	if err != nil || offset <= 0 || offset > o.Size || !strings.EqualFold(o.Sum, expect) {
+		return o, err
+	}
+	if _, err := o.f.Seek(offset, io.SeekStart); err != nil {
+		o.Close()
+		return nil, refused("the file cannot be read")
+	}
+	o.Offset = offset
+	return o, nil
+}
+
 // OpenPlain is Open for a path that must be the file itself: no link anywhere on the way, so a link planted in a
 // cloned folder (a skill's file pointing at a secret) cannot send another file under an innocent name.
 //
@@ -257,12 +277,12 @@ func OpenPlain(ctx context.Context, p shell.Policy, path string, max int64) (*Ou
 	return Open(ctx, p, path, max)
 }
 
-// Send copies the file into w, exactly Size bytes: a file that changed after Open shows as a wrong sum on the other
+// Send copies the file into w from Offset, exactly up to Size bytes: a file that changed after Open shows as a wrong sum on the other
 // side. It closes the file.
 func (o *Outgoing) Send(ctx context.Context, w io.Writer) error {
 	defer o.f.Close()
-	n, err := io.Copy(w, io.LimitReader(contextReader{ctx, o.f}, o.Size))
-	if err == nil && n != o.Size {
+	n, err := io.Copy(w, io.LimitReader(contextReader{ctx, o.f}, o.Size-o.Offset))
+	if err == nil && n != o.Size-o.Offset {
 		return refused("the file shrank while sent")
 	}
 	return err
@@ -289,7 +309,15 @@ type Incoming struct {
 	target string
 	size   int64
 	sum    string
+	// hash and offset are of what is in tmp from before
+	hash   hash.Hash
+	offset int64
+	// parts keeps tmp when the link is lost; nil — nothing is kept
+	parts *Parts
 }
+
+// Offset is how much of the file is here from before.
+func (in *Incoming) Offset() int64 { return in.offset }
 
 // Prepare checks where a file goes before any byte comes: inside the allowed folders, not through a link, not over an
 // existing file without overwrite (Б27). With dirs the missing folders on the way are made — only below a folder that
@@ -342,7 +370,7 @@ func PrepareIn(p shell.Policy, path, root string, size int64, sum string, overwr
 	if err != nil {
 		return nil, refused("the folder cannot be written")
 	}
-	return &Incoming{tmp: tmp, target: target, size: size, sum: strings.ToLower(sum)}, nil
+	return &Incoming{tmp: tmp, target: target, size: size, sum: strings.ToLower(sum), hash: sha256.New()}, nil
 }
 
 func rooted(p shell.Policy, path, root string) error {
@@ -410,25 +438,29 @@ func makeDirs(p shell.Policy, dir string) error {
 	return nil
 }
 
-// Receive writes r into the temporary file and renames it over the target only when the size and the sum match; it
-// removes the temporary file otherwise.
+// Receive writes the rest of the file, r, into the temporary file and renames it over the target only when the size and the sum match; it
+// removes the temporary file otherwise, unless the link was lost and the file may go on.
 func (in *Incoming) Receive(ctx context.Context, r io.Reader) (int64, error) {
 	done := false
+	var broke error
 	defer func() {
 		if !done {
 			_ = in.tmp.Close()
-			_ = os.Remove(in.tmp.Name())
+			if in.parts == nil || broke == nil || !in.parts.keep(in, broke) {
+				_ = os.Remove(in.tmp.Name())
+			}
 		}
 	}()
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(in.tmp, h), io.LimitReader(contextReader{ctx, r}, in.size+1))
+	n, err := io.Copy(io.MultiWriter(in.tmp, in.hash), io.LimitReader(contextReader{ctx, r}, in.size-in.offset+1))
+	n += in.offset
 	if err != nil {
+		broke = err
 		return n, err
 	}
 	if n != in.size {
 		return n, refused("the size does not match")
 	}
-	if hex.EncodeToString(h.Sum(nil)) != in.sum {
+	if hex.EncodeToString(in.hash.Sum(nil)) != in.sum {
 		return n, refused("the sum does not match")
 	}
 	if err := in.tmp.Close(); err != nil {

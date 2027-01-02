@@ -45,6 +45,8 @@ const (
 	// quickPing and quickPong: a frozen link is noticed in seconds, not in half a minute.
 	quickPing = 5 * time.Second
 	quickPong = 6 * time.Second
+	// sleptFor: a tick that comes so much later than it should says that the machine slept.
+	sleptFor = 30 * time.Second
 )
 
 // ErrSilent: the server does not answer pings and nothing else comes from it.
@@ -65,9 +67,11 @@ type Config struct {
 	OnReady func(device.Ready)
 	// OnSession runs beside each session after ready, until the session ends; nil — nothing runs.
 	OnSession func(ctx context.Context, s *protocol.Session)
-	// OnState is told how the link goes: connecting, online, pending, offline (detail — why), refused (detail — the
+	// OnState is told how the link goes: connecting, online, pending, offline (detail — a word of LossReason), refused (detail — the
 	// code of the server's denial or the reason); nil — nobody listens.
 	OnState func(state, detail string)
+	// OnLink is told each loss, return and failed attempt with its details; nil — nobody listens.
+	OnLink func(LinkEvent)
 	// Busy — a command of the agent runs here now, so a frozen link has to be noticed at once; nil — never.
 	Busy func() bool
 
@@ -265,19 +269,28 @@ func Run(ctx context.Context, cfg Config, h protocol.Handler, log *slog.Logger) 
 	if state == nil {
 		state = func(string, string) {}
 	}
+	if cfg.OnLink == nil {
+		cfg.OnLink = func(LinkEvent) {}
+	}
 	if cfg.quickPing == 0 {
 		cfg.quickPing, cfg.quickPong = quickPing, quickPong
 	}
 	attempt := 0
 	// lost is when a link that worked was lost last
 	var lost time.Time
+	failed := 0
 	for {
 		start := time.Now()
+		var since time.Time
 		worked := false
 		state("connecting", "")
 		err := once(ctx, cfg, endpoint, h, log, lost, func(r device.Ready) {
 			cfg.Hello.Enroll = ""
-			worked = true
+			worked, since = true, time.Now()
+			if !lost.IsZero() {
+				cfg.OnLink(LinkEvent{Kind: "back", Gap: time.Since(lost), Attempt: failed + 1})
+			}
+			failed = 0
 			if r.Status == "pending" {
 				state("pending", "")
 			} else {
@@ -300,7 +313,14 @@ func Run(ctx context.Context, cfg Config, h protocol.Handler, log *slog.Logger) 
 		if err != nil {
 			detail = err.Error()
 		}
-		state("offline", detail)
+		reason := LossReason(err)
+		if worked {
+			cfg.OnLink(LinkEvent{Kind: "lost", Reason: reason, Detail: detail, Age: time.Since(since), Close: shaky(lost, time.Now())})
+		} else {
+			failed++
+			cfg.OnLink(LinkEvent{Kind: "attempt", Reason: reason, Detail: detail, Attempt: failed})
+		}
+		state("offline", reason)
 		if time.Since(start) > stableAfter {
 			attempt = 0
 		}
@@ -372,7 +392,7 @@ func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, 
 	sess := protocol.NewSession(conn, pol, h)
 	go keepAlive(ctx, conn.(*wsConn), sess, pol, func() bool {
 		return shaky(lost, time.Now()) || (cfg.Busy != nil && cfg.Busy())
-	}, cfg.quickPing, cfg.quickPong, log)
+	}, cfg.quickPing, cfg.quickPong, log, cfg.OnLink)
 	if cfg.OnSession != nil {
 		sctx, stop := context.WithCancel(ctx)
 		defer stop()
@@ -393,16 +413,25 @@ func once(ctx context.Context, cfg Config, endpoint string, h protocol.Handler, 
 // is dropped without a close frame: waiting for the goodbye would only delay the next one.
 //
 // ref: references/chisel/share/tunnel/tunnel.go@5ee6c74:L189-L234 (keepAliveLoop) — a ping with a deadline
-func keepAlive(ctx context.Context, conn *wsConn, sess *protocol.Session, pol protocol.Policy, closely func() bool, quick, quickAnswer time.Duration, log *slog.Logger) {
+func keepAlive(ctx context.Context, conn *wsConn, sess *protocol.Session, pol protocol.Policy, closely func() bool, quick, quickAnswer time.Duration, log *slog.Logger, tell func(LinkEvent)) {
 	calm, calmAnswer := time.Duration(pol.Ping)*time.Second, time.Duration(pol.Pong)*time.Second
 	t := time.NewTicker(quick)
 	defer t.Stop()
 	last := time.Now()
+	// the clock of the wall: the other one may stand still while the machine sleeps
+	//
+	// ref: references/hermes-agent/gateway/run_adapters_recovery.py@e96221fa:L53-L69 (discount_suspended_wait) — a jump of
+	//	the clock is a sleep; there the wait is counted anew, here it is only noted
+	tick := time.Now().Round(0)
 	for {
 		select {
 		case <-t.C:
-			answer := quickAnswer
-			if !closely() {
+			if gap := time.Now().Round(0).Sub(tick); gap > quick+sleptFor {
+				tell(LinkEvent{Kind: "sleep", Gap: gap})
+			}
+			tick = time.Now().Round(0)
+			answer, near := quickAnswer, closely()
+			if !near {
 				if time.Since(last) < calm {
 					continue
 				}
@@ -412,9 +441,12 @@ func keepAlive(ctx context.Context, conn *wsConn, sess *protocol.Session, pol pr
 			pctx, cancel := context.WithTimeout(ctx, answer)
 			err := conn.c.Ping(pctx)
 			cancel()
+			if took := time.Since(last); took > answer/2 {
+				tell(LinkEvent{Kind: "slow", Pong: took, Close: near})
+			}
 			if err != nil && !conn.heardSince(last) {
 				log.Warn("server does not answer pings", "error", err)
-				sess.Abort(ErrSilent)
+				sess.Abort(fmt.Errorf("%w: %v", ErrSilent, err))
 				return
 			}
 		case <-sess.Done():

@@ -149,8 +149,12 @@ func (c *commands) end() {
 // Busy — a command of the agent runs here now.
 func (e *Exec) Busy() bool { return len(e.slots) > 0 }
 
-// EndCommands ends the commands that outlived the link: the client stops, or the server refused this machine.
-func (e *Exec) EndCommands() { e.jobs.end() }
+// EndCommands ends the commands that outlived the link and drops the files it broke half way: the client stops, or the
+// server refused this machine.
+func (e *Exec) EndCommands() {
+	e.jobs.end()
+	e.unfinished.Clear()
+}
 
 // await gives the result of a command with a key. The cancel of the request by the server ends the command; a lost
 // link leaves it running.

@@ -90,21 +90,30 @@ func (e *Exec) fileRead(ctx context.Context, s *protocol.Session, params json.Ra
 		Max    int64  `json:"max"`
 		// Plain refuses a path with a link anywhere on the way (the files of a skill)
 		Plain bool `json:"plain"`
+		// Window of the stream; 0 — that of the link
+		Window int `json:"window"`
+		// Offset and Expect: the server has so much of the file with this sum already
+		Offset int64  `json:"offset"`
+		Expect string `json:"expect"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	open := files.Open
-	if p.Plain {
-		open = files.OpenPlain
+	if p.Offset < 0 || (p.Plain && p.Offset > 0) {
+		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad params"}
 	}
-	return e.sendFile(ctx, s, p.Stream, p.Path, func(ctx context.Context) (*files.Outgoing, error) { return open(ctx, e.Policy, p.Path, p.Max) })
+	return e.sendFile(ctx, s, p.Stream, p.Window, p.Path, func(ctx context.Context) (*files.Outgoing, error) {
+		if p.Plain {
+			return files.OpenPlain(ctx, e.Policy, p.Path, p.Max)
+		}
+		return files.OpenAt(ctx, e.Policy, p.Path, p.Max, p.Offset, p.Expect)
+	})
 }
 
 // sendFile answers with the size and the sum of the file open gives and sends it into the stream of the server; path is
 // what the person at the machine is told.
-func (e *Exec) sendFile(ctx context.Context, s *protocol.Session, stream uint32, path string, open func(context.Context) (*files.Outgoing, error)) (any, error) {
-	st, err := s.OpenStream(stream)
+func (e *Exec) sendFile(ctx context.Context, s *protocol.Session, stream uint32, window int, path string, open func(context.Context) (*files.Outgoing, error)) (any, error) {
+	st, err := s.OpenStreamWindow(stream, window)
 	if err != nil {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad stream"}
 	}
@@ -139,7 +148,11 @@ func (e *Exec) sendFile(ctx context.Context, s *protocol.Session, stream uint32,
 		e.tell(Event{Done: true, Line: fmt.Sprintf("sent %d bytes", out.Size)})
 		e.fileEvent("end", "read", path, out.Size, true)
 	}()
-	return map[string]any{"size": out.Size, "sha256": out.Sum}, nil
+	answer := map[string]any{"size": out.Size, "sha256": out.Sum}
+	if out.Offset > 0 {
+		answer["offset"] = out.Offset
+	}
+	return answer, nil
 }
 
 // fileWrite checks where a file goes and opens the stream, answers, then takes the bytes the server sends after the
@@ -155,11 +168,15 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 		Dirs bool `json:"dirs"`
 		// Root is the folder the file must land in by its real path (a grant of the folder of a project)
 		Root string `json:"root"`
+		// Window of the stream; 0 — that of the link
+		Window int `json:"window"`
+		// Resume: what a lost link broke is kept for a while, and this write may go on from it
+		Resume bool `json:"resume"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	st, err := s.OpenStream(p.Stream)
+	st, err := s.OpenStreamWindow(p.Stream, p.Window)
 	if err != nil {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad stream"}
 	}
@@ -174,7 +191,12 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 	}
 	e.tell(Event{Line: fmt.Sprintf("receive file %s (%d bytes)", visible(p.Path), p.Size)})
 	e.fileEvent("start", "write", p.Path, p.Size, true)
-	in, err := files.PrepareIn(e.Policy, p.Path, p.Root, p.Size, p.Sha256, p.Overwrite, p.Dirs)
+	var in *files.Incoming
+	if p.Resume {
+		in, err = e.unfinished.Prepare(ctx, e.Policy, p.Path, p.Root, p.Size, p.Sha256, p.Overwrite, p.Dirs)
+	} else {
+		in, err = files.PrepareIn(e.Policy, p.Path, p.Root, p.Size, p.Sha256, p.Overwrite, p.Dirs)
+	}
 	if err != nil {
 		release()
 		_ = st.Reset(ctx, "refused")
@@ -206,6 +228,9 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 		e.tell(Event{Done: true, Line: fmt.Sprintf("received %d bytes", n)})
 		e.fileEvent("end", "write", p.Path, n, true)
 	}()
+	if p.Resume {
+		return map[string]any{"offset": in.Offset()}, nil
+	}
 	return map[string]any{}, nil
 }
 

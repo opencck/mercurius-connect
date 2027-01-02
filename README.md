@@ -85,7 +85,7 @@ request of the agent, staying connected), `resume`, `reload` (read `policy.json`
 (the same as `stop`).
 
 The key and settings live in your user's settings folder (`mercurius-connect/`), readable by you only; `--home <folder>`
-or `MERCURIUS_CONNECT_HOME` puts them, `policy.json` and `actions.log` elsewhere. A proxy is taken from `HTTPS_PROXY`
+or `MERCURIUS_CONNECT_HOME` puts them, `policy.json`, `actions.log` and `link.log` (why the link was lost and when it came back) elsewhere. A proxy is taken from `HTTPS_PROXY`
 or `--proxy`.
 
 For a program that runs the client (the desktop client of Mercurius does), `--events` writes one JSON object per line

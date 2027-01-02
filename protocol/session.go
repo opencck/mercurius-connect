@@ -279,7 +279,21 @@ func (s *Session) sendData(ctx context.Context, b []byte) (queued bool, err erro
 
 // OpenStream registers a stream whose number a request named. Both sides call it: the opener before it sends the
 // request, the other side when it accepts it.
-func (s *Session) OpenStream(id uint32) (*Stream, error) {
+func (s *Session) OpenStream(id uint32) (*Stream, error) { return s.OpenStreamWindow(id, 0) }
+
+// OpenStreamWindow is OpenStream with a window of this stream alone, the same on both sides; 0 — that of the link.
+//
+// spec: brief/connections.md#окно-потока-файла
+// ref: references/yamux/mux.go@98ba9c9:L32-L34 (MaxStreamWindowSize) — a cap apart from the starting window; there the
+//
+//	receiver grows the window by itself, here whoever opens the stream names it once
+func (s *Session) OpenStreamWindow(id uint32, window int) (*Stream, error) {
+	if window == 0 {
+		window = s.pol.Window
+	}
+	if window < s.pol.Frame || window > MaxWindow {
+		return nil, fmt.Errorf("window %d out of frame..%d", window, MaxWindow)
+	}
 	if id == 0 {
 		return nil, fmt.Errorf("stream 0 is reserved")
 	}
@@ -296,7 +310,7 @@ func (s *Session) OpenStream(id uint32) (*Stream, error) {
 	if len(s.streams) >= s.pol.Streams {
 		return nil, ErrStreamsLimit
 	}
-	st := newStream(s, id)
+	st := newStream(s, id, window)
 	s.streams[id] = st
 	return st, nil
 }
