@@ -159,3 +159,19 @@ func TestARefusedReadResetsTheStream(t *testing.T) {
 		t.Fatalf("the stream was left open: %v", err)
 	}
 }
+
+// spec: brief/connections.md#разрешение-на-папку-машины
+func TestTheClientSaysWhereAFileLands(t *testing.T) {
+	all := t.TempDir()
+	root := filepath.Join(all, "game")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(NewExec(shell.Policy{Files: []string{all}}, nil))
+	for path, want := range map[string]string{filepath.Join(root, "a"): `{"inside":true}`, filepath.Join(all, "a"): `{"inside":false}`, "relative": `{"inside":false}`} {
+		got, err := h(context.Background(), nil, "file.where", json.RawMessage(`{"path":`+quote(path)+`,"root":`+quote(root)+`}`))
+		if b, _ := json.Marshal(got); err != nil || string(b) != want {
+			t.Errorf("%s: %s %v", path, b, err)
+		}
+	}
+}

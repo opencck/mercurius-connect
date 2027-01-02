@@ -68,22 +68,83 @@ func spelled(path string) error {
 // within: the real path is inside one of the allowed folders (by their real paths too).
 func within(p shell.Policy, real string) error {
 	for _, root := range roots(p) {
-		r, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(r, real)
-		if err != nil {
-			continue
-		}
-		if runtime.GOOS == "windows" {
-			rel = strings.ToLower(rel)
-		}
-		if rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)) {
+		if _, ok := below(root, real); ok {
 			return nil
 		}
 	}
 	return refused("the path is outside the folders this machine allows for files")
+}
+
+// below: real is the real path of root or of something in it; rel is the way from one to the other.
+func below(root, real string) (rel string, ok bool) {
+	r, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", false
+	}
+	rel, err = filepath.Rel(r, real)
+	if err != nil {
+		return "", false
+	}
+	if runtime.GOOS == "windows" {
+		rel = strings.ToLower(rel)
+	}
+	return rel, rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel))
+}
+
+// apart are folders of a project whose files make a program run: what git reads and the skills. A write limited to the
+// folder of the project does not reach them, by a link neither.
+var apart = []string{".git", ".mercurius"}
+
+// Where says whether a file written at path lands in root: by the real path of the nearest folder that exists, both in
+// the allowed folders. A path that cannot be resolved does not.
+//
+// spec: brief/connections.md#разрешение-на-папку-машины
+func Where(p shell.Policy, path, root string) (bool, error) {
+	if err := spelled(path); err != nil {
+		return false, err
+	}
+	if err := spelled(root); err != nil {
+		return false, err
+	}
+	clean := filepath.Clean(path)
+	at := filepath.Dir(clean)
+	for {
+		_, err := os.Lstat(at)
+		if err == nil {
+			break
+		}
+		parent := filepath.Dir(at)
+		if !os.IsNotExist(err) || parent == at {
+			return false, nil
+		}
+		at = parent
+	}
+	real, err := filepath.EvalSymlinks(at)
+	if err != nil || within(p, real) != nil {
+		return false, nil
+	}
+	// the folders still missing and the file itself keep their names
+	rest, err := filepath.Rel(at, clean)
+	if err != nil {
+		return false, nil
+	}
+	rel, ok := below(root, filepath.Join(real, rest))
+	if !ok || rel == "." {
+		return false, nil
+	}
+	if rooted, err := filepath.EvalSymlinks(root); err != nil || within(p, rooted) != nil {
+		return false, nil
+	}
+	for _, part := range strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' }) {
+		name, _, _ := strings.Cut(part, ":")
+		name = strings.TrimRight(name, ". ")
+		for _, a := range apart {
+			if strings.EqualFold(name, a) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 // existing resolves a path that must exist and lie inside the allowed folders.
@@ -234,11 +295,21 @@ type Incoming struct {
 // existing file without overwrite (Б27). With dirs the missing folders on the way are made — only below a folder that
 // exists, is not a link and lies inside the allowed folders.
 func Prepare(p shell.Policy, path string, size int64, sum string, overwrite bool, dirs ...bool) (*Incoming, error) {
+	return PrepareIn(p, path, "", size, sum, overwrite, dirs...)
+}
+
+// PrepareIn is Prepare for a file that must land in root, by the real path; an empty root asks for nothing more.
+//
+// spec: brief/connections.md#разрешение-на-папку-машины
+func PrepareIn(p shell.Policy, path, root string, size int64, sum string, overwrite bool, dirs ...bool) (*Incoming, error) {
 	if err := spelled(path); err != nil {
 		return nil, err
 	}
 	if size < 0 || len(sum) != 64 {
 		return nil, refused("a bad size or sum")
+	}
+	if err := rooted(p, path, root); err != nil {
+		return nil, err
 	}
 	if len(dirs) > 0 && dirs[0] {
 		if err := makeDirs(p, filepath.Dir(path)); err != nil {
@@ -253,6 +324,10 @@ func Prepare(p shell.Policy, path string, size int64, sum string, overwrite bool
 		return nil, err
 	}
 	target := filepath.Join(dir, filepath.Base(path))
+	// asked again by the folder the file is really made in: a link put on the way meanwhile does not lead out
+	if err := rooted(p, target, root); err != nil {
+		return nil, err
+	}
 	if st, err := os.Lstat(target); err == nil {
 		switch {
 		case st.Mode()&os.ModeSymlink != 0:
@@ -268,6 +343,20 @@ func Prepare(p shell.Policy, path string, size int64, sum string, overwrite bool
 		return nil, refused("the folder cannot be written")
 	}
 	return &Incoming{tmp: tmp, target: target, size: size, sum: strings.ToLower(sum)}, nil
+}
+
+func rooted(p shell.Policy, path, root string) error {
+	if root == "" {
+		return nil
+	}
+	in, err := Where(p, path, root)
+	if err != nil {
+		return err
+	}
+	if !in {
+		return refused("the path is outside the folder of the project")
+	}
+	return nil
 }
 
 // maxNewDirs a write may make on its way.

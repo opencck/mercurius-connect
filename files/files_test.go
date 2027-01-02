@@ -170,3 +170,83 @@ func TestOpenPlainRefusesALinkOnTheWay(t *testing.T) {
 	}
 	o.Close()
 }
+
+// spec: brief/connections.md#разрешение-на-папку-машины
+func TestAWriteLimitedToAFolderStaysInIt(t *testing.T) {
+	p, all := policy(t)
+	root, other := filepath.Join(all, "game"), filepath.Join(all, "other")
+	for _, d := range []string{filepath.Join(root, "src"), filepath.Join(root, ".git"), other} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inside := map[string]bool{
+		filepath.Join(root, "a.txt"):                true,
+		filepath.Join(root, "src", "a.txt"):         true,
+		filepath.Join(root, "new", "deep", "a.txt"): true,
+		root:                                             false,
+		filepath.Join(other, "a.txt"):                    false,
+		filepath.Join(all, "game2", "a.txt"):             false,
+		filepath.Join(root, ".git", "config"):            false,
+		filepath.Join(root, "sub", ".git"):               false,
+		filepath.Join(root, ".mercurius", "skills", "x"): false,
+	}
+	for path, want := range inside {
+		if got, err := Where(p, path, root); err != nil || got != want {
+			t.Errorf("%s: %v %v", path, got, err)
+		}
+	}
+	if _, err := Where(p, root+"/../other/a.txt", root); err == nil {
+		t.Error(".. was taken")
+	}
+	if got, _ := Where(shell.Policy{Files: []string{other}}, filepath.Join(root, "a.txt"), root); got {
+		t.Error("a folder outside the allowed ones was taken")
+	}
+	data := []byte("hi")
+	var refusal *shell.Refused
+	if _, err := PrepareIn(p, filepath.Join(other, "b.txt"), root, 2, sum(data), false); !errors.As(err, &refusal) {
+		t.Errorf("a file outside the folder: %v", err)
+	}
+	if _, err := PrepareIn(p, filepath.Join(root, ".mercurius", "x"), root, 2, sum(data), false, true); !errors.As(err, &refusal) {
+		t.Errorf("a file of the skills: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".mercurius")); err == nil {
+		t.Error("a refused write made a folder")
+	}
+	in, err := PrepareIn(p, filepath.Join(root, "b.txt"), root, 2, sum(data), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Drop()
+}
+
+func TestALinkInTheFolderDoesNotLeadAWriteOut(t *testing.T) {
+	p, all := policy(t)
+	root, other := filepath.Join(all, "game"), filepath.Join(all, "other")
+	for _, d := range []string{filepath.Join(root, ".git"), other} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(other, filepath.Join(root, "out")); err != nil {
+		t.Skip("no right to make links here")
+	}
+	if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(root, "notes")); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("hi")
+	for _, name := range []string{"out", "notes"} {
+		path := filepath.Join(root, name, "a.txt")
+		if got, _ := Where(p, path, root); got {
+			t.Errorf("%s is said to be inside", name)
+		}
+		if _, err := PrepareIn(p, path, root, 2, sum(data), false); err == nil {
+			t.Errorf("a write went through %s", name)
+		}
+		in, err := Prepare(p, path, 2, sum(data), false)
+		if err != nil {
+			t.Fatalf("without the limit the write goes as before: %v", err)
+		}
+		in.Drop()
+	}
+}

@@ -153,6 +153,8 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 		Overwrite bool   `json:"overwrite"`
 		// Dirs makes the missing folders on the way (a new skill folder)
 		Dirs bool `json:"dirs"`
+		// Root is the folder the file must land in by its real path (a grant of the folder of a project)
+		Root string `json:"root"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
@@ -172,7 +174,7 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 	}
 	e.tell(Event{Line: fmt.Sprintf("receive file %s (%d bytes)", visible(p.Path), p.Size)})
 	e.fileEvent("start", "write", p.Path, p.Size, true)
-	in, err := files.Prepare(e.Policy, p.Path, p.Size, p.Sha256, p.Overwrite, p.Dirs)
+	in, err := files.PrepareIn(e.Policy, p.Path, p.Root, p.Size, p.Sha256, p.Overwrite, p.Dirs)
 	if err != nil {
 		release()
 		_ = st.Reset(ctx, "refused")
@@ -205,6 +207,22 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 		e.fileEvent("end", "write", p.Path, n, true)
 	}()
 	return map[string]any{}, nil
+}
+
+// fileWhere says whether a file written at a path would land in a folder; nothing of the machine is changed.
+func (e *Exec) fileWhere(params json.RawMessage) (any, error) {
+	var p struct {
+		Path string `json:"path"`
+		Root string `json:"root"`
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if err := e.held("file"); err != nil {
+		return nil, err
+	}
+	in, err := files.Where(e.Policy, p.Path, p.Root)
+	return map[string]any{"inside": err == nil && in}, nil
 }
 
 type streamWriter struct {

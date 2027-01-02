@@ -176,6 +176,10 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.gitAct(ctx, params)
 			}
+		case "file.where":
+			if ex != nil {
+				return ex.fileWhere(params)
+			}
 		case "file.write":
 			if ex != nil {
 				return ex.fileWrite(ctx, s, params)
