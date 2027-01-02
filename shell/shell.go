@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,8 @@ const (
 	MinOutput   = 1024
 	MaxOutput   = 65536
 	MaxTimeout  = 600
+	// MaxKeep is the life of a command that goes on in the background.
+	MaxKeep = 8 * 3600
 	// MaxRunning commands at once on one machine; more — busy.
 	MaxRunning = 4
 )
@@ -66,6 +69,10 @@ type Request struct {
 	Output  int               `json:"output"`
 	// Changes asks to tell the files the command changes in its folder (files.Watch).
 	Changes bool `json:"changes,omitempty"`
+	// Folder asks to tell the folder the command ended in (bash and PowerShell).
+	Folder bool `json:"folder,omitempty"`
+	// Keep lets the command outlive its call, up to MaxKeep.
+	Keep bool `json:"keep,omitempty"`
 }
 
 // Result is what came of it. Exit is nil when the command was ended before it exited by itself.
@@ -76,6 +83,9 @@ type Result struct {
 	Cut      bool   `json:"cut"`
 	TimedOut bool   `json:"timedOut"`
 	Ms       int64  `json:"ms"`
+	// Folder is where the next command may start; FolderOut — this one ended where none may. Neither — it is not known.
+	Folder    string `json:"folder,omitempty"`
+	FolderOut bool   `json:"folderOut,omitempty"`
 }
 
 // Refused is a request the machine does not run: the client local policy or a bad request. The server shows its reason.
@@ -91,7 +101,7 @@ func (e *NoShell) Error() string { return "no shell " + e.Shell }
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
 // forbidden names make a read run code: the loader, the start of shells, where programs are found (Б17).
-var forbidden = regexp.MustCompile(`(?i)^(LD_.*|DYLD_.*|BASH_ENV|ENV|PATH|PATHEXT|COMSPEC|PSMODULEPATH|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|BASH_FUNC_.*|PERL5OPT|PYTHONSTARTUP|NODE_OPTIONS|GIT_.*|COR_.*|CORECLR_.*|COMPLUS_.*|DOTNET_.*|PSEXECUTIONPOLICYPREFERENCE)$`)
+var forbidden = regexp.MustCompile(`(?i)^(LD_.*|DYLD_.*|BASH_ENV|ENV|PATH|PATHEXT|COMSPEC|PSMODULEPATH|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|BASH_FUNC_.*|PERL5OPT|PYTHONSTARTUP|NODE_OPTIONS|GIT_.*|COR_.*|CORECLR_.*|COMPLUS_.*|DOTNET_.*|PSEXECUTIONPOLICYPREFERENCE|MERCURIUS_.*)$`)
 
 // check refuses what is not a well-formed request or what the client local policy does not allow.
 func check(r Request, p Policy) error {
@@ -102,7 +112,9 @@ func check(r Request, p Policy) error {
 		return &Refused{"the command is empty"}
 	case len(r.Command) > MaxCommandOf(r.Shell):
 		return &Refused{fmt.Sprintf("the command is longer than %d bytes", MaxCommandOf(r.Shell))}
-	case r.Timeout < 1 || r.Timeout > MaxTimeout:
+	case r.Keep && (r.Timeout < 1 || r.Timeout > MaxKeep):
+		return &Refused{"the life of a kept command is out of 1..28800 seconds"}
+	case !r.Keep && (r.Timeout < 1 || r.Timeout > MaxTimeout):
 		return &Refused{"the timeout is out of 1..600 seconds"}
 	case r.Output < MinOutput || r.Output > MaxOutput:
 		return &Refused{"the output window is out of 1024..65536 bytes"}
@@ -134,9 +146,23 @@ func safeName(s string) string {
 	return fmt.Sprintf("%q", s)
 }
 
-// Run runs the command. A cancel of ctx ends the tree and returns ctx's error; the timeout of the request ends it and
-// returns a result with TimedOut.
+// Live is what a running command has printed so far.
+type Live struct{ out, err *window }
+
+// NewLive is for a command with this window of output.
+func NewLive(output int) *Live { return &Live{&window{limit: output}, &window{limit: output}} }
+
+// Seen are both streams as they are now.
+func (l *Live) Seen() (string, string) { return l.out.String(), l.err.String() }
+
+// Run is RunLive with nobody looking meanwhile.
 func Run(ctx context.Context, r Request, p Policy) (Result, error) {
+	return RunLive(ctx, r, p, NewLive(r.Output))
+}
+
+// RunLive runs the command. A cancel of ctx ends the tree and returns ctx's error; the timeout of the request ends it and
+// returns a result with TimedOut.
+func RunLive(ctx context.Context, r Request, p Policy, live *Live) (Result, error) {
 	if err := check(r, p); err != nil {
 		return Result{}, err
 	}
@@ -144,7 +170,12 @@ func Run(ctx context.Context, r Request, p Policy) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	cmd, err := command(r.Shell, r.Command)
+	before, file := "", report(r)
+	if file != "" {
+		before = folderPrefix(r.Shell)
+		defer os.Remove(file)
+	}
+	cmd, err := command(r.Shell, before+r.Command)
 	if err != nil {
 		return Result{}, err
 	}
@@ -152,13 +183,15 @@ func Run(ctx context.Context, r Request, p Policy) (Result, error) {
 	defer stop()
 	cmd.Dir = dir
 	cmd.Env = environment(r)
+	if file != "" {
+		cmd.Env = append(cmd.Env, folderVar+"="+file)
+	}
 	if r.Stdin != nil {
 		cmd.Stdin = strings.NewReader(*r.Stdin)
 	}
-	out := window{limit: r.Output}
-	errOut := window{limit: r.Output}
-	cmd.Stdout = &out
-	cmd.Stderr = &errOut
+	out, errOut := live.out, live.err
+	cmd.Stdout = out
+	cmd.Stderr = errOut
 	tree(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	started := time.Now()
@@ -193,6 +226,11 @@ func Run(ctx context.Context, r Request, p Policy) (Result, error) {
 		code := exitErr.ExitCode()
 		res.Exit = &code
 	}
+	if before != "" {
+		res.Folder, res.FolderOut = told(file, dir, p)
+		// a mistake in the first line is shown by bash with what stands before the command
+		res.Stderr = strings.ReplaceAll(res.Stderr, before, "")
+	}
 	return res, nil
 }
 
@@ -211,6 +249,7 @@ func environment(r Request) []string {
 
 // window keeps the first and the last bytes of a stream, limit in all: the middle of a long output is what goes.
 type window struct {
+	mu    sync.Mutex
 	limit int
 	head  bytes.Buffer
 	tail  []byte
@@ -218,6 +257,8 @@ type window struct {
 }
 
 func (w *window) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	n := len(p)
 	headMax := w.limit / 2
 	if room := headMax - w.head.Len(); room > 0 {
@@ -238,6 +279,8 @@ func (w *window) Write(p []byte) (int, error) {
 }
 
 func (w *window) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.cut {
 		return w.head.String() + "…" + string(w.tail)
 	}

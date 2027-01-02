@@ -53,7 +53,7 @@ func TestTheLongestCommandOfEachShellStarts(t *testing.T) {
 		}
 		end := map[string]string{"cmd": "", "powershell": "'", "bash": "'"}[shell]
 		text := parts[0] + strings.Repeat(parts[1], (MaxCommandOf(shell)-len(parts[0])-len(end))/len(parts[1])) + end
-		res, err := run(t, Request{Shell: shell, Command: text, Timeout: 30, Output: 4096}, Policy{})
+		res, err := run(t, Request{Shell: shell, Command: text, Timeout: 30, Output: 4096, Folder: true}, Policy{})
 		if err != nil || res.Exit == nil || *res.Exit != 0 || res.Stdout == "" {
 			t.Errorf("%s: %v %q", shell, err, res.Stderr)
 		}

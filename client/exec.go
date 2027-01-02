@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/opencck/mercurius-connect/files"
 	"github.com/opencck/mercurius-connect/gitread"
@@ -165,7 +167,7 @@ func (e *Exec) Capabilities() []string {
 	for _, s := range e.Policy.Available() {
 		out = append(out, "exec:"+s)
 	}
-	out = append(out, "files", "files.root", "files.window", "files.resume", "files.expect", "exec.long", "changes", "settings")
+	out = append(out, "files", "files.root", "files.window", "files.resume", "files.expect", "exec.long", "exec.folder", "exec.keep", "changes", "settings")
 	if e.Work != "" || len(e.Policy.Projects) > 0 {
 		out = append(out, "explore", "explore.edit", "explore.parts", "explore.watch")
 		if gitread.Git() != "" {
@@ -207,10 +209,12 @@ func (e *Exec) run(ctx context.Context, s *protocol.Session, params json.RawMess
 	var r struct {
 		shell.Request
 		Key string `json:"key,omitempty"`
+		// Wait is how long the call of a kept command waits for its end, in seconds.
+		Wait int `json:"wait,omitempty"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(params))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil || (r.Key != "" && !keyForm.MatchString(r.Key)) {
+	if err := dec.Decode(&r); err != nil || (r.Key != "" && !keyForm.MatchString(r.Key)) || (r.Keep && (r.Key == "" || r.Wait < 1 || r.Wait > shell.MaxTimeout)) || (!r.Keep && r.Wait != 0) {
 		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad params of exec"}
 	}
 	if err := e.held("exec"); err != nil {
@@ -218,7 +222,7 @@ func (e *Exec) run(ctx context.Context, s *protocol.Session, params json.RawMess
 	}
 	id := protocol.RequestID(ctx)
 	if r.Key == "" {
-		return e.perform(ctx, r.Request, id)
+		return e.perform(ctx, r.Request, id, nil)
 	}
 	cmd, own, fresh := e.jobs.begin(r.Key)
 	if cmd == nil {
@@ -226,18 +230,40 @@ func (e *Exec) run(ctx context.Context, s *protocol.Session, params json.RawMess
 	}
 	if fresh {
 		go func() {
-			res, err := e.perform(own, r.Request, id)
+			res, err := e.perform(own, r.Request, id, cmd)
 			e.jobs.finish(cmd, res, err)
 		}()
+	}
+	if r.Keep {
+		// its call is over at the term, the command is not: the server asks for it by the key (exec.peek)
+		term, stop := context.WithTimeout(ctx, time.Duration(r.Wait)*time.Second)
+		defer stop()
+		select {
+		case <-cmd.done:
+			return e.jobs.result(cmd)
+		case <-term.Done():
+			if ctx.Err() == nil {
+				e.jobs.background(cmd)
+				e.tell(Event{Line: "the command goes on in the background"})
+				return map[string]any{"running": true}, nil
+			}
+		}
 	}
 	return e.await(ctx, s, cmd)
 }
 
 // perform runs one command until it ends or ctx does.
-func (e *Exec) perform(ctx context.Context, r shell.Request, id string) (any, error) {
+func (e *Exec) perform(ctx context.Context, r shell.Request, id string, cmd *command) (any, error) {
+	live := shell.NewLive(min(max(r.Output, shell.MinOutput), shell.MaxOutput))
 	select {
 	case e.slots <- struct{}{}:
-		defer func() { <-e.slots }()
+		free := sync.OnceFunc(func() { <-e.slots })
+		defer free()
+		if cmd != nil {
+			e.jobs.mu.Lock()
+			cmd.live, cmd.free, cmd.may = live, free, r.Keep
+			e.jobs.mu.Unlock()
+		}
 	default:
 		return nil, &protocol.RPCError{Code: CodeBusy, Message: fmt.Sprintf("%d commands already run here", shell.MaxRunning)}
 	}
@@ -252,7 +278,7 @@ func (e *Exec) perform(ctx context.Context, r shell.Request, id string) (any, er
 	if r.Changes && r.Cwd != nil {
 		watch = files.NewWatch(e.Policy, *r.Cwd)
 	}
-	res, err := shell.Run(ctx, r, e.Policy)
+	res, err := shell.RunLive(ctx, r, e.Policy, live)
 	ended := func(exit *int, ms int64) {
 		var code any
 		if exit != nil {

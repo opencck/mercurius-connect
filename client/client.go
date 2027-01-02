@@ -132,6 +132,14 @@ func Handler(ex *Exec) protocol.Handler {
 			if ex != nil {
 				return ex.execResult(ctx, s, params)
 			}
+		case "exec.peek":
+			if ex != nil {
+				return ex.execPeek(ctx, params)
+			}
+		case "exec.forget":
+			if ex != nil {
+				return ex.execForget(params)
+			}
 		case "exec.cancel":
 			if ex != nil {
 				return ex.execCancel(params)

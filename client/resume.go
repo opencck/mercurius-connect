@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/opencck/mercurius-connect/protocol"
+	"github.com/opencck/mercurius-connect/shell"
 )
 
 // Limits of the results kept for a server that lost the link.
@@ -17,6 +20,12 @@ const (
 	resultKept = 15 * time.Minute
 	// maxResults are kept at once; the oldest goes first.
 	maxResults = 32
+	// keptFor is how long the result of a command of the background waits, maxKept — how many of them go at once beside the
+	// commands of calls. More results than maxResults are not kept of either kind.
+	keptFor = 24 * time.Hour
+	maxKept = 8
+	// maxPeek bounds the waiting of exec.peek, in seconds.
+	maxPeek = 25
 	// maxKeys are remembered after their results are gone, so a command never runs twice.
 	maxKeys = 4096
 	// endWait bounds the end of the commands when the client stops.
@@ -36,6 +45,13 @@ type command struct {
 	ended time.Time
 	// gone: the result is not kept any more, only the key is
 	gone bool
+	// live is what it printed so far
+	live    *shell.Live
+	started time.Time
+	// free gives back its place among the commands of calls, once
+	free func()
+	// may: its call asked to let it go on; kept: it does, its call is over
+	may, kept bool
 }
 
 // commands are the commands with a key of this run of the client. A lost link leaves them running, and the server
@@ -79,7 +95,7 @@ func (c *commands) begin(key string) (cmd *command, ctx context.Context, fresh b
 		return nil, nil, false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd = &command{cancel: cancel, done: make(chan struct{})}
+	cmd = &command{cancel: cancel, done: make(chan struct{}), started: c.now()}
 	c.byKey[key] = cmd
 	c.order = append(c.order, key)
 	return cmd, ctx, true
@@ -102,13 +118,53 @@ func (c *commands) tidy() {
 			continue
 		}
 		kept++
-		if kept > maxResults || c.now().Sub(cmd.ended) > resultKept {
+		if kept > maxResults || c.now().Sub(cmd.ended) > c.termOf(cmd) {
 			cmd.res, cmd.err, cmd.gone = nil, nil, true
 		}
 	}
 	for len(c.order) > maxKeys && c.byKey[c.order[0]].gone {
 		delete(c.byKey, c.order[0])
 		c.order = c.order[1:]
+	}
+}
+
+func (c *commands) termOf(cmd *command) time.Duration {
+	if cmd.kept {
+		return keptFor
+	}
+	return resultKept
+}
+
+// background lets a command go on after its call and frees the place it had among the commands of calls; false — too many
+// go already: it runs on, in the place it has.
+func (c *commands) background(cmd *command) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cmd.kept || !cmd.ended.IsZero() {
+		return true
+	}
+	n := 0
+	for _, other := range c.byKey {
+		if other.kept && other.ended.IsZero() {
+			n++
+		}
+	}
+	cmd.kept = true
+	if n >= maxKept {
+		return false
+	}
+	if cmd.free != nil {
+		cmd.free()
+	}
+	return true
+}
+
+// forget drops the result of a finished command; its key stays.
+func (c *commands) forget(cmd *command) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !cmd.ended.IsZero() {
+		cmd.res, cmd.err, cmd.gone, cmd.live = nil, nil, true, nil
 	}
 }
 
@@ -206,6 +262,87 @@ func (e *Exec) execResult(ctx context.Context, s *protocol.Session, params json.
 		return map[string]any{"known": false, "up_ms": time.Since(e.jobs.born).Milliseconds()}, nil
 	}
 	return e.await(ctx, s, cmd)
+}
+
+// execPeek tells of the command of a key without holding it: a cancel of the request or a lost link leaves the command as
+// it is. Ended — its result; running — what it has printed so far, the last bytes of each stream.
+//
+// spec: clients/connect/BRIEF.md#команда-в-фоне
+func (e *Exec) execPeek(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Key   string `json:"key"`
+		Wait  int    `json:"wait"`
+		Bytes int    `json:"bytes"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(params))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&p) != nil || !keyForm.MatchString(p.Key) || p.Wait < 0 || p.Wait > maxPeek || p.Bytes < 0 || p.Bytes > shell.MaxOutput {
+		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad params of exec.peek"}
+	}
+	if err := e.held("exec"); err != nil {
+		return nil, err
+	}
+	cmd := e.jobs.find(p.Key)
+	if cmd == nil {
+		return map[string]any{"known": false, "up_ms": time.Since(e.jobs.born).Milliseconds()}, nil
+	}
+	if p.Wait > 0 {
+		select {
+		case <-cmd.done:
+		case <-time.After(time.Duration(p.Wait) * time.Second):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	select {
+	case <-cmd.done:
+	default:
+		e.jobs.mu.Lock()
+		live, started, may := cmd.live, cmd.started, cmd.may
+		e.jobs.mu.Unlock()
+		if may {
+			// the link was lost before the term of its call: whoever asks so does not hold it any more
+			e.jobs.background(cmd)
+		}
+		out, errOut := "", ""
+		if live != nil {
+			out, errOut = live.Seen()
+		}
+		return map[string]any{"known": true, "running": true, "ms": e.jobs.now().Sub(started).Milliseconds(), "stdout": tailOf(out, p.Bytes), "stderr": tailOf(errOut, p.Bytes)}, nil
+	}
+	res, err := e.jobs.result(cmd)
+	if err != nil {
+		var rpc *protocol.RPCError
+		if !errors.As(err, &rpc) {
+			rpc = &protocol.RPCError{Code: protocol.CodeServerError, Message: "the command failed"}
+		}
+		return map[string]any{"known": true, "running": false, "error": map[string]any{"code": rpc.Code, "message": rpc.Message}}, nil
+	}
+	if m, ok := res.(map[string]any); ok {
+		return m, nil
+	}
+	return map[string]any{"known": true, "running": false, "result": res}, nil
+}
+
+// tailOf is the end of a text, whole characters.
+func tailOf(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[len(s)-n:], "")
+}
+
+// execForget drops the result the server has taken.
+func (e *Exec) execForget(params json.RawMessage) (any, error) {
+	key, err := keyOf(params, "exec.forget")
+	if err != nil {
+		return nil, err
+	}
+	cmd := e.jobs.find(key)
+	if cmd != nil {
+		e.jobs.forget(cmd)
+	}
+	return map[string]any{"known": cmd != nil}, nil
 }
 
 // execCancel ends the command of a key: the person stopped it while the link was lost. A pause does not hold it.
