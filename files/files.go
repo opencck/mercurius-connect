@@ -314,6 +314,53 @@ type Incoming struct {
 	offset int64
 	// parts keeps tmp when the link is lost; nil — nothing is kept
 	parts *Parts
+	// fresh: nothing may stand at the target; mode — the rights of the file that stands there, 0 — there is none
+	fresh bool
+	mode  os.FileMode
+	// expect is the sum of the file the server means to replace; empty — it did not say
+	expect string
+}
+
+// ChangedReason is told when the file at the target is not the one the server read.
+const ChangedReason = "the file changed"
+
+const existsReason = "the file exists; overwrite was not asked"
+
+// Expect lets the write replace only the file with this sum: it is checked now and again right before the file is
+// replaced. An empty sum asks for nothing. After a refusal the temporary file is gone.
+//
+// spec: brief/connections.md#запись-содержимого-и-точечная-правка
+// ref: references/hermes-agent/tools/file_tools.py@e96221fa:L613 (_stale_overwrite_blocker) — hermes asks whether the
+//
+//	conversation has read the file; here the content itself is compared on the machine
+func (in *Incoming) Expect(sum string) error {
+	if sum == "" {
+		return nil
+	}
+	var err error
+	switch _, bad := hex.DecodeString(sum); {
+	case bad != nil || len(sum) != 64 || in.fresh:
+		err = refused("a bad sum of the prior content")
+	case in.mode == 0:
+		err = refused(ChangedReason)
+	default:
+		in.expect = strings.ToLower(sum)
+		err = in.unchanged()
+	}
+	if err != nil {
+		in.Drop()
+	}
+	return err
+}
+
+func (in *Incoming) unchanged() error {
+	if in.expect == "" {
+		return nil
+	}
+	if now, err := sumOf(in.target); err != nil || now != in.expect {
+		return refused(ChangedReason)
+	}
+	return nil
 }
 
 // Offset is how much of the file is here from before.
@@ -356,6 +403,7 @@ func PrepareIn(p shell.Policy, path, root string, size int64, sum string, overwr
 	if err := rooted(p, target, root); err != nil {
 		return nil, err
 	}
+	var mode os.FileMode
 	if st, err := os.Lstat(target); err == nil {
 		switch {
 		case st.Mode()&os.ModeSymlink != 0:
@@ -363,14 +411,21 @@ func PrepareIn(p shell.Policy, path, root string, size int64, sum string, overwr
 		case !st.Mode().IsRegular():
 			return nil, refused("the target is not a regular file")
 		case !overwrite:
-			return nil, refused("the file exists; overwrite was not asked")
+			return nil, refused(existsReason)
 		}
+		// a file the person may not write is not replaced by another one
+		f, err := os.OpenFile(target, os.O_WRONLY, 0)
+		if err != nil {
+			return nil, refused("the file cannot be written")
+		}
+		_ = f.Close()
+		mode = st.Mode().Perm()
 	}
 	tmp, err := os.CreateTemp(dir, ".mercurius-*.part")
 	if err != nil {
 		return nil, refused("the folder cannot be written")
 	}
-	return &Incoming{tmp: tmp, target: target, size: size, sum: strings.ToLower(sum), hash: sha256.New()}, nil
+	return &Incoming{tmp: tmp, target: target, size: size, sum: strings.ToLower(sum), hash: sha256.New(), fresh: !overwrite, mode: mode}, nil
 }
 
 func rooted(p shell.Policy, path, root string) error {
@@ -438,7 +493,40 @@ func makeDirs(p shell.Policy, dir string) error {
 	return nil
 }
 
-// Receive writes the rest of the file, r, into the temporary file and renames it over the target only when the size and the sum match; it
+// place puts the received file at its target: with the rights of the file it replaces, a new one with those the person's
+// own files get. Where nothing may stand a link is made instead of a rename: it fails when a file came there meanwhile.
+func (in *Incoming) place() error {
+	mode := in.mode
+	if mode == 0 {
+		mode = 0o666 &^ umask
+		if secret(in.target) {
+			mode = 0o600
+		}
+	}
+	if err := os.Chmod(in.tmp.Name(), mode); err != nil {
+		return refused("the rights of the file cannot be set")
+	}
+	if err := in.unchanged(); err != nil {
+		return err
+	}
+	if in.fresh {
+		err := os.Link(in.tmp.Name(), in.target)
+		if err == nil {
+			_ = os.Remove(in.tmp.Name())
+			return nil
+		}
+		// a file system without hard links: the name is looked at once more
+		if _, there := os.Lstat(in.target); there == nil || os.IsExist(err) {
+			return refused(existsReason)
+		}
+	}
+	if err := os.Rename(in.tmp.Name(), in.target); err != nil {
+		return refused("the file cannot be replaced")
+	}
+	return nil
+}
+
+// Receive writes the rest of the file, r, into the temporary file and puts it at the target only when the size and the sum match; it
 // removes the temporary file otherwise, unless the link was lost and the file may go on.
 func (in *Incoming) Receive(ctx context.Context, r io.Reader) (int64, error) {
 	done := false
@@ -466,8 +554,8 @@ func (in *Incoming) Receive(ctx context.Context, r io.Reader) (int64, error) {
 	if err := in.tmp.Close(); err != nil {
 		return n, err
 	}
-	if err := os.Rename(in.tmp.Name(), in.target); err != nil {
-		return n, refused("the file cannot be replaced")
+	if err := in.place(); err != nil {
+		return n, err
 	}
 	done = true
 	return n, nil

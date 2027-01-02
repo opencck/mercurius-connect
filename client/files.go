@@ -172,9 +172,14 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 		Window int `json:"window"`
 		// Resume: what a lost link broke is kept for a while, and this write may go on from it
 		Resume bool `json:"resume"`
+		// Expect is the sum of the file this write replaces: another file there is not replaced
+		Expect string `json:"expect"`
 	}
 	if err := decode(params, &p); err != nil {
 		return nil, err
+	}
+	if p.Expect != "" && !p.Overwrite {
+		return nil, &protocol.RPCError{Code: protocol.CodeInvalidParams, Message: "bad params"}
 	}
 	st, err := s.OpenStreamWindow(p.Stream, p.Window)
 	if err != nil {
@@ -196,6 +201,9 @@ func (e *Exec) fileWrite(ctx context.Context, s *protocol.Session, params json.R
 		in, err = e.unfinished.Prepare(ctx, e.Policy, p.Path, p.Root, p.Size, p.Sha256, p.Overwrite, p.Dirs)
 	} else {
 		in, err = files.PrepareIn(e.Policy, p.Path, p.Root, p.Size, p.Sha256, p.Overwrite, p.Dirs)
+	}
+	if err == nil {
+		err = in.Expect(p.Expect)
 	}
 	if err != nil {
 		release()

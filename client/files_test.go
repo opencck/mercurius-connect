@@ -262,3 +262,54 @@ func TestAFileBrokenHalfWayIsFinishedInASecondRequest(t *testing.T) {
 		t.Error("a window over the cap was taken")
 	}
 }
+
+// The sum of the file to be replaced goes with the request; without overwrite there is nothing to replace.
+func TestFileWriteTakesExpect(t *testing.T) {
+	root := t.TempDir()
+	server := sessions(t, shell.Policy{Files: []string{root}})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	path := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(path, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hexOf := func(text string) string {
+		h := sha256.Sum256([]byte(text))
+		return hex.EncodeToString(h[:])
+	}
+	for i, c := range []struct {
+		expect    string
+		overwrite bool
+		code      int
+	}{{hexOf("other"), true, CodeRefused}, {hexOf("before"), false, protocol.CodeInvalidParams}, {hexOf("before"), true, 0}} {
+		id := uint32(1 + 2*i)
+		st, err := server.OpenStream(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = server.Request(ctx, "file.write", map[string]any{"path": path, "stream": id, "size": 5, "sha256": hexOf("after"), "overwrite": c.overwrite, "expect": c.expect}, nil)
+		var rpc *protocol.RPCError
+		if c.code != 0 {
+			if !errors.As(err, &rpc) || rpc.Code != c.code {
+				t.Fatalf("%+v: %v", c, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Write(ctx, []byte("after")); err != nil {
+			t.Fatal(err)
+		}
+		_ = st.CloseWrite(ctx)
+		for err == nil {
+			_, err = st.Read(ctx)
+		}
+		if !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := os.ReadFile(path); string(got) != "after" {
+		t.Fatalf("%q", got)
+	}
+}
